@@ -1,4 +1,5 @@
 IncludeScript("tfe_inc/convar_binding")
+IncludeScript("include/chatlib")
 
 // "bulby why tf are you writing like this"
 // treesitter in neovim doesnt like this that much
@@ -20,15 +21,30 @@ if (!("ConstantNamingConvention" in ::ROOT)) {
 }
 
 IncludeScript("tfe_inc/configuration")
+IncludeScript("tfe_inc/game_menu")
 
 global_config <- {}
+mapIssue <- null
+currentDifficulty <- "Normal"
+targetDifficulty <- ""
+voteStarted <- false
+voteCooldownUntil <- 0.0
+voteCompleted <- false
+retryWhen <- null
+retryAt <- 0
+
 
 local seen_bots = {}
+
+const DEDICATED_SERVER_CALLER = 99
 
 local function queer_ent()
 {
 	local relay = Entities.CreateByClassname("logic_relay")
 	NetProps.SetPropBool(relay, "m_bForcePurgeFixedupStrings", true)
+	// preserve between rounds?
+	// this cant be trusted, obviously
+	// relay.SetEFlags(relay.GetEFlags())
 	relay.ValidateScriptScope()
 	return relay
 }
@@ -69,15 +85,16 @@ const C_RTU_MULTISTAGE_RESET =		"tf2c_engipve_rtu_multistage_reset"
 const C_RTU_AUTO_ENABLE_THRESHOLD =	"tf2c_engipve_rtu_auto_enable_threshold"
 const C_RTU_COMBAT_TIMEOUT =		"tf2c_engipve_rtu_combat_timeout"
 
-tf_pve_cvar.RegisterConvar(C_ALLOW_RESPAWNROOM_BUILD, "1", "Can humans build in respawn room?", 0)
+// not really possible to do via vscript afaik, and besides, not allowing this prevents placing teleporters right under peoples feet as they spawn which PMO SO BAD!!!
+//tf_pve_cvar.RegisterConvar(C_ALLOW_RESPAWNROOM_BUILD, "1", "Can humans build in respawn room?", 0)
 tf_pve_cvar.RegisterConvar(C_INSTA_REMOVE_SAPPER, "1", "Bots remove sappers with just one hit", 0)
 tf_pve_cvar.RegisterConvar(C_ALLOW_MASSACRE, "0", "Should we instantly respawn bots during round end? (Engineer Massacre)", 0)
 tf_pve_cvar.RegisterConvar(C_CLEAR_GIBS, "1", "Should we clean up gibs to save edicts?", 0)
-tf_pve_cvar.RegisterConvar(C_RTU_SYSTEM_ENABLED, "1", "Should we enable the rock the upgrades system? (voting for MvM upgrades)", 0)
-tf_pve_cvar.RegisterConvar(C_RTU_THRESHOLD, "0.55", "Percentage of players needed to enable upgrades.", 0)
-tf_pve_cvar.RegisterConvar(C_RTU_MULTISTAGE_RESET, "1", "Enable or disable resetting currency and upgrades on multi-stage map restarts/extensions", 0)
-tf_pve_cvar.RegisterConvar(C_RTU_AUTO_ENABLE_THRESHOLD, "8", "How many players to automatically enable upgrades.", 0)
-tf_pve_cvar.RegisterConvar(C_RTU_COMBAT_TIMEOUT, "3.0", "Duration in seconds after taking or dealing damage that a player is considered 'in combat' and unable to open their menu.", 0)
+//tf_pve_cvar.RegisterConvar(C_RTU_SYSTEM_ENABLED, "1", "Should we enable the rock the upgrades system? (voting for MvM upgrades)", 0)
+//tf_pve_cvar.RegisterConvar(C_RTU_THRESHOLD, "0.55", "Percentage of players needed to enable upgrades.", 0)
+//tf_pve_cvar.RegisterConvar(C_RTU_MULTISTAGE_RESET, "1", "Enable or disable resetting currency and upgrades on multi-stage map restarts/extensions", 0)
+//tf_pve_cvar.RegisterConvar(C_RTU_AUTO_ENABLE_THRESHOLD, "8", "How many players to automatically enable upgrades.", 0)
+//tf_pve_cvar.RegisterConvar(C_RTU_COMBAT_TIMEOUT, "3.0", "Duration in seconds after taking or dealing damage that a player is considered 'in combat' and unable to open their menu.", 0)
 
 
 
@@ -96,13 +113,51 @@ local is_round_end = false
 local is_round_active = false
 local team_round_timer = null
 
+difficultyMenu <- null
+
+function SetupDifficultyMenu()
+{
+	if (difficultyMenu != null && difficultyMenu.IsValid())
+	{
+		difficultyMenu.Kill()
+	}
+	// a closure is a poor mans object, i guess
+	local george = function[this](player, idx)
+	{
+		local i = idx - 1
+		if (global_config.difficulty_order.len() < i) {
+			printl("invalid index?")
+		} else if (global_config.difficulty_order.len() == i) {
+			// selected "nvm" option
+			return
+		}
+		local selectedDifficulty = global_config.difficulty_order[i].tolower()
+		if (currentDifficulty == selectedDifficulty) {
+			ClientPrint(player, HUD_PRINTTALK, "Already on this difficulty")
+			return
+		}
+		targetDifficulty <- selectedDifficulty
+		InititiateVote(0)
+	}
+	local freakyOrder = []
+	foreach (o in global_config.difficulty_order) freakyOrder.append(o);
+	freakyOrder.append("Cancel")
+	difficultyMenu <- CreateMenu("Difficulty", freakyOrder, function(idx)
+	{
+		george(activator, idx)
+	})
+}
+
 
 function ReloadConfig() {
 	global_config = LoadConfig()
 	ApplyConfig(global_config)
+	SetupDifficultyMenu()
 }
 
 ReloadConfig()
+
+::ROOT.TF2C_PVE_ReloadConfig <- ReloadConfig.bindenv(this)
 
 const MAX_WEAPONS = 8
 // https://github.com/ValveSoftware/source-sdk-2013/blob/e1f1fd42271805072f052051c26c21caa2c87b04/src/game/shared/tf/tf_shareddefs.h#L277
@@ -134,39 +189,21 @@ function MoveSpawn()
 	}
 }
 
-function GiveBotRandomSlotWeapon(player, slot, array)
+function GiveBotRandomSlotWeapon(player, slot, section_name)
 {
-	if (array == null) {
-		return
+	local section = global_config.weapons[section_name]
+	local item = null
+	if (section != null) {
+		local array = section.options
+		if (array.len() > 0) {
+			item = array[rand() % array.len()]
+			// works on bots in tf2 live as well, if you care about that
+			// not players tho :eyes:
+			player.GenerateAndWearItem(item.name)
+		}
 	}
 
-	local item = array[rand() % array.len()]
-	/*
-	local weapon = Entities.CreateByClassname(item.classname)
-	NetProps.SetPropInt(weapon, "m_AttributeManager.m_Item.m_iItemDefinitionIndex", item.index)
-	NetProps.SetPropBool(weapon, "m_AttributeManager.m_Item.m_bInitialized", true)
-	NetProps.SetPropBool(weapon, "m_bValidatedAttachedEntity", true)
-	weapon.DispatchSpawn()
-
-	for (local i = 0; i < MAX_WEAPONS; i++) {
-		local held_weapon = NetProps.GetPropEntityArray(player, "m_hMyWeapons", i)
-		if (held_weapon == null)
-		    continue
-		if (held_weapon.GetSlot() != slot) {
-		    continue
-		}
-		if (held_weapon == player.GetActiveWeapon()) {
-		    player.Weapon_Switch(weapon)
-		}
-		NetProps.SetPropEntityArray(player, "m_hMyWeapons", null, i)
-		held_weapon.Destroy()
-		break
-	}
-
-	player.Weapon_Equip(weapon)
-	*/
-	player.GenerateAndWearItem(item.name)
-
+	
 	local weapon = null
 	for (local i = 0; i < MAX_WEAPONS; i++)
 	{
@@ -182,9 +219,23 @@ function GiveBotRandomSlotWeapon(player, slot, array)
 	}
 	
 	if (weapon != null) {
-		foreach (attr in item.attributes) {
+		if (section != null)
+		{
+			foreach (attr in section.global_attributes)
+			{
+				weapon.AddAttribute(attr.name, attr.value, -1)
+			}
+		}
+		if (item != null) {
+			foreach (attr in item.attributes) {
+				weapon.AddAttribute(attr.name, attr.value, -1)
+			}
+		}
+		foreach (attr in global_config.difficulties[currentDifficulty].weapon_attributes[section_name])
+		{
 			weapon.AddAttribute(attr.name, attr.value, -1)
 		}
+
 	} else {
 		printl("missing weapon that we just added?")
 	}
@@ -235,13 +286,17 @@ function RenameBot(player)
 
 function EquipBotItems(player)
 {
-	GiveBotRandomSlotWeapon(player, 0, global_config.weapons.primary)
-	GiveBotRandomSlotWeapon(player, 1, global_config.weapons.secondary)
-	GiveBotRandomSlotWeapon(player, 2, global_config.weapons.melee)
+	GiveBotRandomSlotWeapon(player, 0,  "primary")
+	GiveBotRandomSlotWeapon(player, 1,  "secondary")
+	GiveBotRandomSlotWeapon(player, 2,  "melee")
 }
 
 ::ApplyPlayerAttributes <- function(player) {
 	foreach (attr in global_config.attributes) {
+		player.AddCustomAttribute(attr.name, attr.value, -1)
+	}
+	foreach (attr in global_config.difficulties[currentDifficulty].attributes)
+	{
 		player.AddCustomAttribute(attr.name, attr.value, -1)
 	}
 }.bindenv(this)
@@ -388,6 +443,9 @@ ListenToGameEvent("player_spawn", function(params)
 		// dont override if a player joins red team
 		if (IsPlayerABot(player)) {
 			EquipBotItems(player)
+		} else {
+			player.ForceChangeTeam(TF_TEAM_BLUE, false)
+			return
 		}
 		EntFireByHandle(player, "CallScriptFunction", "TF2PVE_ApplyBotAttrs", 0, null, null)
 	}
@@ -428,11 +486,6 @@ ListenToGameEvent("player_death", function(params)
 		RunWithDelay(@() player.ForceRespawn(), 0.1)
 	}
 
-	local source = GetPlayerFromUserID(params.attacker)
-	if (source != null && ammopack != null && ammopack.IsValid())
-	{
-		RefillAmmo(source)
-	}
 
 }.bindenv(this), PVE_EVENT_LISTENER)
 
@@ -515,6 +568,7 @@ ListenToGameEvent("teamplay_round_start", function(params)
 	if (current_timer.IsValid()) {
 		current_timer.Kill()
 	}
+	SetupDifficultyMenu()
 	current_timer = ScheduleRepeat(Timer_UpdateRoundTime.bindenv(this), 0.5)
 	// For CTF, remove the blue team's flag so they will only defend their own flag.
 	if (IsCTF())
@@ -527,8 +581,31 @@ ListenToGameEvent("teamplay_round_start", function(params)
 				ent.AcceptInput("Disable", "", null, null)
 			}
 		}
+		team_round_timer = Entities.FindByClassname(null, "team_round_timer")
+		// not all ctf maps have timers
+		if (team_round_timer == null)
+		{
+			team_round_timer = SpawnEntityFromTable("team_round_timer", {
+				setup_length = 30,
+				start_paused = true,
+				timer_length = 500,
+				max_length = 0
+			})
+		}
+		if (team_round_timer != null)
+		{
+			EntFireByHandle(team_round_timer, "SetSetupTime", "30", 0, null, null)
+			EntFireByHandle(team_round_timer, "ShowInHUD", "1", 0.5, null, null)
+			// TODO: Rebind doors in spawn such that they will swap their `filter_activator_tfteam` to the opposite team (or literally anything but OUR team)
+			// Then on setup time expirey, unlock oure gates
+			// do it this way because its PROBABLY generic enough that it will work on most CTF maps
+		} else {
+			printl("failed to setup timer?")
+		}
+		
 	}
 }.bindenv(this), PVE_EVENT_LISTENER)
+
 
 Entities.EnableEntityListening()
 
@@ -550,7 +627,7 @@ clean_entities <- {
 Hooks.Add(Entities, "OnEntityCreated", function(entity)
 {
 	// I HATE YOU!!!
-	if (entity.IsValid() && (entity.GetClassname() in clean_entities) || (entity.GetClassname() == "tf_ammo_pack" && ::Convars.GetBool(C_CLEAR_GIBS)))
+	if (entity.IsValid() && entity.GetClassname() == "tf_ammo_pack" && ::Convars.GetBool(C_CLEAR_GIBS))
 	{
 		entity.Destroy()
 		return false
@@ -656,3 +733,166 @@ ListenToGameEvent("post_inventory_application", function(params)
 
 }.bindenv(this), RTU_EVENT_LISTENER)
 */
+
+
+
+
+
+
+const YES_VOTE = "Yes"
+const NO_VOTE = "No"
+
+function SwapDifficulty()
+{
+	local curDiffInfo = global_config.difficulties[currentDifficulty]
+	local nextDiffInfo = global_config.difficulties[targetDifficulty]
+	for (local i = 1; i < MAX_PLAYERS; i++) {
+		local ent = EntIndexToHScript(i)
+		if (ent != null && ent.IsPlayer() && IsPlayerABot(ent) && ent.GetTeam() == TF_TEAM_RED)
+		{
+			foreach (attr in curDiffInfo.attributes)
+			{
+				ent.RemoveCustomAttribute(attr.name)
+			}
+			foreach (attr in nextDiffInfo.attributes)
+			{
+				ent.AddCustomAttribute(attr.name, attr.value, -1)
+			}
+		}
+	}
+	foreach (cvar, value in nextDiffInfo.cvars)
+	{
+		Convars.SetStr(cvar, value)
+	}
+
+	currentDifficulty = targetDifficulty
+	
+}
+
+function FailVote()
+{
+	voteStarted = false
+	voteCooldownUntil = Time() + 30.0
+}
+
+function VoteExecute(details)
+{
+	voteStarted = false
+	local tieBreak = VoteIssues.GetLastVoteTieBreak()
+	// ???
+	if (tieBreak == 1 || tieBreak == 2) {
+		ClientPrint(null, HUD_PRINTTALK, "Tie! Vote failed.")
+		details = NO_VOTE
+	}
+
+	if (details == YES_VOTE)
+	{
+		SwapDifficulty()
+	} else {
+		FailVote()
+	}
+
+}
+
+function TryRegisterIssues()
+{
+	if (mapIssue != null)
+	{
+		return true
+	}
+
+	mapIssue = VoteIssues.CreateIssue("DifficultyVote", {
+		Execute = VoteExecute.bindenv(this),
+		IsApprovalVote = false,
+		GetVoteOptions = function () { return [YES_VOTE, NO_VOTE] },
+		GetDisplayString = function() { return "Swap to " + targetDifficulty + "?"}.bindenv(this),
+		GetVotePassedString = function() { return "The vote has spoken!"},
+		CanCallVote = function(caller, d) { return caller == DEDICATED_SERVER_CALLER }
+	})
+	if (mapIssue == null) {
+		return false
+	}
+	mapIssue.SetHiddenFromVoteMenu(true)
+	return true
+}
+
+function Think(...)
+{
+	if (!TryRegisterIssues()) {
+		return 1.0
+	}
+
+	if (retryWhen != null && Time() >= retryAt)
+	{
+		local w = retryWhen
+		retryWhen = null
+		InititiateVote(w)
+	}
+
+	SaveOptions()
+
+	return 1.0
+}
+
+function InititiateVote(when)
+{
+	if (voteStarted || Time() < voteCooldownUntil)
+	{
+		return
+	}
+
+	if (VoteIssues.StartVote("DifficultyVote", "", DEDICATED_SERVER_CALLER))
+	{
+		voteStarted = true
+	}
+	else {
+		retryWhen = when
+		retryAt = Time() + 5.0
+	}
+}
+
+function OnPlayerChat(player, text, teamOnly) {
+	local parsed = ParseChatCommand(text)
+	if (!parsed.isCommand) {
+		return true
+	}
+
+	local words = []
+
+	foreach (w in split(parsed.command, " "))
+	{
+		if (w.len())
+		{
+			words.append(w)
+		}
+	}
+
+	local cmd = words.len() ? words[0].tolower() : ""
+
+	if (cmd == "votedifficulty")
+	{
+		if (GetRoundState() != GR_STATE_RND_RUNNING && GetRoundState() != GR_STATE_PREROUND)
+		{
+			ClientPrint(player, HUD_PRINTTALK, "Can't vote for difficulty right now")
+			return !parsed.isSilent
+		}
+		if (Time() < voteCooldownUntil)
+		{
+			ClientPrint(player, HUD_PRINTTALK, "Vote is on cooldown")
+			return !parsed.isSilent
+		}
+
+		if (difficultyMenu == null) {
+			ClientPrint(player, HUD_PRINTTALK, "FUCK!")
+			return !parsed.isSilent
+		}
+		// printl(difficultyMenu)
+		ShowMenu(player, difficultyMenu)
+
+		return !parsed.isSilent
+	}
+
+	return true
+}
+
+EntIndexToHScript(0).SetContextThink("TF2C_EngiPVEThink", Think.bindenv(this), 0)

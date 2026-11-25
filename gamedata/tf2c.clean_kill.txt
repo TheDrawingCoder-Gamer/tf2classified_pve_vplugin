@@ -1,0 +1,116 @@
+"Games"
+{
+    "tf2classified"
+    {
+        "Signatures"
+        {
+            "CTFPlayer::CreateRagdollEntity"
+            {
+                "library"   "server"
+                "linux64"   "@_ZN9CTFPlayer19CreateRagdollEntityEbbbbbbbbib"
+            }
+            "CTFPlayer::DropAmmoPack"
+            {
+                "library"   "server"
+                "linux64"   "@_ZN9CTFPlayer12DropAmmoPackERK15CTakeDamageInfobb"
+            }
+            "CTFPlayer::DropCurrentWeapon"
+            {
+                "library"   "server"
+                "linux64"   "@_ZN9CTFPlayer17DropCurrentWeaponEv"
+            }
+            "CBaseObject::CreateObjectGibs"
+            {
+                "library"   "server"
+                "linux64"   "@_ZN11CBaseObject16CreateObjectGibsEv"
+            }
+        }
+        "Functions"
+        {
+            "CBaseObject::CreateObjectGibs"
+            {
+                "signature" "CBaseObject::CreateObjectGibs"
+                "callconv" "thiscall"
+                "return" "void"
+                "this" "entity"
+                // ????
+                "arguments"
+                {
+
+                }
+            }
+            "CTFPlayer::DropAmmoPack"
+            {
+                "signature" "CTFPlayer::DropAmmoPack"
+                "callconv" "thiscall"
+                "return" "void"
+                "this" "entity"
+                "arguments"
+                {
+                    "arg0"
+                    {
+                        "type" "objectptr"
+                    }
+                    "arg1"
+                    {
+                        "type" "bool"
+                    }
+                    "arg2"
+                    {
+                        "type" "bool"
+                    }
+                }
+            }
+            "CTFPlayer::CreateRagdollEntity"
+            {
+                "signature" "CTFPlayer::CreateRagdollEntity"
+                "callconv" "thiscall"
+                "return" "void"
+                "this" "entity"
+                "arguments"
+                {
+                    "arg0"
+					{
+						"type"	"bool"
+					}
+					"arg1"
+					{
+						"type"	"bool"
+					}
+					"arg2"
+					{
+						"type"	"bool"
+					}
+					"arg3"
+					{
+						"type"	"bool"
+					}
+					"arg4"
+					{
+						"type"	"bool"
+					}
+					"arg5"
+					{
+						"type"	"bool"
+					}
+					"arg6"
+					{
+						"type"	"bool"
+					}
+					"arg7"
+					{
+						"type"	"bool"
+					}
+					"arg8"
+					{
+						"type"	"int"
+					}
+					"arg9"
+					{
+						"type"	"bool"
+					}
+                }
+            }
+        }
+    }
+}

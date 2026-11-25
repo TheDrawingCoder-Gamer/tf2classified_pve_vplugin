@@ -3,17 +3,26 @@
 // with just a hardcoded config.
 
 
-function LoadWeaponsFromKVToArray(weapons_kv) {
+function LoadWeaponSectionFromKV(weapons_kv) {
 	local arr = []
 	for (local kv = weapons_kv.GetFirstSubKey(); kv != null; kv = kv.GetNextKey()) {
+		if (kv.GetName() != "Weapon") {
+			continue
+		}
 		local item = {}
 		item.attributes <- []
+		item.weight <- 1.0
 		if (kv.GetString().len() > 0) {
 			item.name <- kv.GetString()
 		} else {
 			item.name <- kv.GetKeyString("Name")
 			item.index <- kv.GetKeyInt("Index")
 			item.classname <- kv.GetKeyString("Classname")
+			local weight = kv.FindKey("Weight")
+			if (weight != null)
+			{
+				item.weight <- weight.GetFloat()
+			}
 			local attrs = kv.FindKey("Attributes")
 			if (attrs != null) {
 				for (local attr = attrs.GetFirstSubKey(); attr != null; attr = attr.GetNextKey()) {
@@ -29,7 +38,23 @@ function LoadWeaponsFromKVToArray(weapons_kv) {
 		arr.append(item)
 	}
 
-	return arr
+	local section = {
+		options = arr,
+		global_attributes = []
+	}
+
+	local attr_kv = weapons_kv.FindKey("SharedAttributes")
+	if (attr_kv != null) {
+		for (local attr = attr_kv.GetFirstSubKey(); attr != null; attr = attr.GetNextKey())
+		{
+			local attr_obj = {}
+			attr_obj.name <- attr.GetName()
+			attr_obj.value <- attr.GetFloat()
+			section.global_attributes.append(attr_obj)
+		}
+	}
+
+	return section
 }
 
 function LoadWeaponsFromKV(kv) {
@@ -38,26 +63,87 @@ function LoadWeaponsFromKV(kv) {
 	local primary = kv.FindKey("Primary")
 
 	if (primary != null) {
-		weapons.primary <- LoadWeaponsFromKVToArray(primary)
+		weapons.primary <- LoadWeaponSectionFromKV(primary)
 	} else {
 		weapons.primary <- null
 	}
 
 	local secondary = kv.FindKey("Secondary")
 	if (secondary != null) {
-		weapons.secondary <- LoadWeaponsFromKVToArray(secondary)
+		weapons.secondary <- LoadWeaponSectionFromKV(secondary)
 	} else {
 		weapons.secondary <- null
 	}
 
 	local melee = kv.FindKey("Melee")
 	if (melee != null) {
-		weapons.melee <- LoadWeaponsFromKVToArray(melee)
+		weapons.melee <- LoadWeaponSectionFromKV(melee)
 	} else {
 		weapons.melee <- null
 	}
 
 	return weapons
+}
+
+function AppendAttributesToArray(kv_in, ls)
+{
+	for (local kv = kv_in.GetFirstSubKey(); kv != null; kv = kv.GetNextKey())
+	{
+		local attr = {}
+		attr.name <- kv.GetName()
+		attr.value <- kv.GetFloat()
+		ls.append(attr)
+	}
+}
+
+function LoadDifficultyOverlay(config) {
+	local diff = {}
+
+	local attrs_kv = config.FindKey("Attributes")
+	diff.attributes <- []
+	if (attrs_kv != null)
+	{
+		for (local kv = attrs_kv.GetFirstSubKey(); kv != null; kv = kv.GetNextKey())
+		{
+			local attr = {}
+			attr.name <- kv.GetName()
+			attr.value <- kv.GetFloat()
+			diff.attributes.append(attr)
+		}
+	}
+	diff.cvars <- {}
+	local cvars_kv = config.FindKey("Cvars")
+	if (cvars_kv != null)
+	{
+		for (local kv = cvars_kv.GetFirstSubKey(); kv != null; kv = kv.GetNextKey())
+		{
+			diff.cvars[kv.GetName()] <- kv.GetString()
+		}
+	}
+	local wattrs_kv = config.FindKey("WeaponAttributes")
+	diff.weapon_attributes <- { melee = [], secondary = [], primary = [] }
+	if (wattrs_kv != null)
+	{
+		local melee_kv = wattrs_kv.FindKey("Melee")
+		if (melee_kv != null)
+		{
+			AppendAttributesToArray(melee_kv, diff.weapon_attributes.melee)
+		}
+		local primary_kv = wattrs_kv.FindKey("Primary")
+		if (primary_kv != null)
+		{
+			AppendAttributesToArray(primary_kv, diff.weapon_attributes.primary)
+		}
+		local secondary_kv = wattrs_kv.FindKey("Secondary")
+		if (secondary_kv != null)
+		{
+			AppendAttributesToArray(secondary_kv, diff.weapon_attributes.secondary)
+		}
+	}
+
+	
+
+	return diff
 }
 
 function LoadConfig() {
@@ -96,6 +182,22 @@ function LoadConfig() {
 			melee = null
 		}
 	}
+	
+	local diff_kv = config.FindKey("DifficultyLevels")
+	local difficulty_order = []
+	local diffs = {}
+	if (diff_kv != null) {
+		for (local kv = diff_kv.GetFirstSubKey(); kv != null; kv = kv.GetNextKey())
+		{
+			local diff = LoadDifficultyOverlay(kv)
+			difficulty_order.append(kv.GetName())
+			diffs[kv.GetName().tolower()] <- diff
+		}
+	}
+	if (!("normal" in diffs)) {
+		diffs.normal <- {cvars = {}, attributes = [], weapon_attributes = { melee = [], secondary = [], primary = [] }}
+		difficulty_order.append("Normal")
+	}
 
 
 
@@ -105,7 +207,9 @@ function LoadConfig() {
 		bot_difficulty = difficulty,
 		weapons = weapons,
 		attributes = attributes,
-		names = names_ls
+		names = names_ls,
+		difficulties = diffs,
+		difficulty_order = difficulty_order,
 	}
 }
 
@@ -126,4 +230,5 @@ function ApplyConfig(config)
 	Convars.SetInt("tf_dropped_weapon_lifetime", 0)
 	// YOU KNOW WHY.
 	Convars.SetBool("tf2c_bot_random_loadouts", false)
+	Convars.SetInt("mp_timelimit", 360)
 }
