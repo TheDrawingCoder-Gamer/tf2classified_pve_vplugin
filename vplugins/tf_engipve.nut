@@ -25,7 +25,7 @@ IncludeScript("tfe_inc/game_menu")
 
 global_config <- {}
 mapIssue <- null
-currentDifficulty <- "Normal"
+currentDifficulty <- "normal"
 targetDifficulty <- ""
 voteStarted <- false
 voteCooldownUntil <- 0.0
@@ -177,17 +177,6 @@ local IsCP = function()
 	local Gamerules = Entities.FindByClassname(null, "tf_gamerules")
 	return NetProps.GetPropInt(Gamerules, "m_nGameType") == TF_GAMETYPE_CP
 }.bindenv(this)
-
-function MoveSpawn()
-{
-	local offset = Vector(0, 0, 80)
-	local ent = null
-	while ((ent = Entitites.FindByClassname(ent, "func_respawnroom") != null))
-	{
-		local pos = ent.GetOrigin()
-		ent.SetAbsOrigin(pos + offset)
-	}
-}
 
 function GiveBotRandomSlotWeapon(player, slot, section_name)
 {
@@ -465,7 +454,8 @@ ListenToGameEvent("post_inventory_application", function(params)
 	}
 	// Israeli solution to an Israeli problem
 	// w/o this, a bot can slip through that doesn't get transformed
-	if (IsPlayerABot(player) && !(params.userid in seen_bots)) {
+	// NOTE: We ignore bots that aren't quota managed so that for testing, we can spawn friendly bots by appending "noquota" to the add command.
+	if ((player instanceof CTFBot) && !(params.userid in seen_bots) && player.HasBotAttribute(QUOTA_MANANGED)) {
 		RunWithDelay(function() {
 			if (!(params.userid in seen_bots)) {
 				seen_bots[params.userid] <- true

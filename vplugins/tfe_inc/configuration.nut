@@ -216,6 +216,8 @@ function LoadConfig() {
 function ApplyConfig(config)
 {
 	Convars.SetStr("tf_bot_force_class", config.bot_class)
+	Convars.SetBool("tf_bot_keep_class_after_death", true)
+	Convars.SetBool("tf_bot_reevaluate_class_in_spawnroom", false)
 	Convars.SetBool("tf_bot_auto_vacate", false)
 	Convars.SetInt("tf_bot_quota", config.bot_count)
 	Convars.SetInt("tf_bot_difficulty", config.bot_difficulty)

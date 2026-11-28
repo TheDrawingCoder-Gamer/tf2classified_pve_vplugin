@@ -1,0 +1,21 @@
+// This file needs to be placed in scripts/items and in your custom_items_games script, add
+// #base tf2c_pve_upgrades_items.txt
+// This adds attributes to the game that are used for bookkeeping in pve_upgrades
+"items_game"
+{
+    "attributes"
+    {
+        // My custom weapons begin attributes at 17000, so i'm starting here at 17500
+        // I reserve the 17000-17999 range (inclusive) even tho i will never need 1000 attributes, just to be safe
+        // (better safe than soggy)
+        "17500"
+        {
+            "name" "tf2c pve canteen contents"
+            "attribute_type" "string"
+            "description_string" "Canteen Contents"
+            "description_format" "value_is_additive"
+            "hidden" "1"
+            "effect_type" "positive"
+        }
+    }
+}
