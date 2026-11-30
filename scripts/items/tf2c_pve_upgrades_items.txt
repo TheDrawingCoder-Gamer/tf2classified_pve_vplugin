@@ -11,7 +11,6 @@
         "17500"
         {
             "name" "tf2c pve canteen contents"
-            "attribute_type" "string"
             "description_string" "Canteen Contents"
             "description_format" "value_is_additive"
             "hidden" "1"

@@ -3,6 +3,25 @@
 
 // THIS MORE OR LESS COMPLETELY EXCLUDES FREAKY FAIR AS AN OPTION!!!
 
+::ROOT <- getroottable()
+if (!("ConstantNamingConvention" in ::ROOT)) {
+	::ROOT.ConstantNamingConvention <- true
+	foreach (a,b in Constants)
+	{
+		foreach (k1, v1 in b)
+		{
+			if (v1 != null) {
+				::ROOT[k1] <- v1
+			} else {
+				::ROOT[k1] <- 0
+			}
+		}
+	}
+}
+
+// LOL
+local Self = this
+
 IncludeScript("tfe_common/game_menu_controller")
 IncludeScript("include/chatlib")
 
@@ -17,13 +36,18 @@ IncludeScript("tfe_upgrades/slots", Slots)
 UpgradeFile.LoadUpgrades()
 local Transaction = Bank.Transaction
 
+local MAX_CLIENTS = MaxClients().tointeger()
+
 const MAX_WEAPONS = 8
 const UPGRADE_EVENT_LISTENER = "TF2CEngiPVE_Upgrades"
 const CONTEXT_MENU_THINK = "TF2C_PVE_Upgrades_Menu_Think"
-const DEFAULTPRINTCOLOUR = "\x07FFFFFF";
-const EFFECTPRINTCOLOUR = "\x07FFD700";
+const DEFAULTPRINTCOLOUR = "\x07FFFFFF"
+const EFFECTPRINTCOLOUR = "\x07FFD700"
+const REDPRINTCOLOUR = "\x07FF3F3F"
+const BLUPRINTCOLOUR = "\x0799CCFF"
 
 const DIRECT_PAYMENT_SOUND = "vo/halloween_merasmus/hall2015_reward_01.mp3"
+const CANT_USE_CANTEEN_SOUND = "replay/cameracontrolerror.wav"
 
 const TF_SLOT_PRIMARY = 0
 const TF_SLOT_SECONDARY = 1
@@ -31,7 +55,24 @@ const TF_SLOT_MELEE = 2
 const TF_SLOT_PDA = 3
 const TF_SLOT_PDA2 = 4
 
-const TF_SLOT_MANTREADS = 5
+const CANTEEN_CONTENTS_ATTRIBUTE = "tf2c pve canteen contents"
+
+CANTEENNOISERANGE <- 1024
+
+Convars.RegisterConvar("tf_pve_upgrades_test", "0", 0)
+
+sourcemod_enabled <- false
+
+// one who thinks...
+SendToServerConsole("sm_cvar test_cvar 1")
+if (Convars.GetBool("tf_pve_upgrades_test"))
+{
+    sourcemod_enabled = true
+}
+
+// SCUFFED AF!
+// When we're completely resetting a player, there's no need to resupply on each invidiual upgrade.
+delay_resupply <- false
 
 function DebugPrint(message)
 {
@@ -39,6 +80,28 @@ function DebugPrint(message)
     {
         printl(message)
     }
+}
+
+local function queer_ent()
+{
+	local relay = Entities.CreateByClassname("logic_relay")
+	NetProps.SetPropBool(relay, "m_bForcePurgeFixedupStrings", true)
+	// preserve between rounds?
+	// this cant be trusted, obviously
+	// relay.SetEFlags(relay.GetEFlags())
+	relay.ValidateScriptScope()
+	return relay
+}
+
+function RunWithDelay(func, delay = 0.0) {
+	local queer = queer_ent()
+	queer.GetScriptScope()["Run"] <- function[this]()
+	{
+		queer.Kill()
+		func()
+	}
+	EntFireByHandle(queer, "CallScriptFunction", "Run", delay, null, null)
+	return queer
 }
 
 ::ROOT <- getroottable()
@@ -57,6 +120,100 @@ if (!("ConstantNamingConvention" in ::ROOT)) {
 	}
 }
 
+// Enable/Disable Handling (BARE BONES RN!)
+
+enum UpgradeState
+{
+    unset,
+    initial,
+    enabled_by_map,
+    enabled_by_script,
+    disabled_by_script
+}
+
+upgrade_state <- UpgradeState.unset
+
+
+local function TestUpgradeState()
+{
+    local gamerules = Entities.FindByClassname(null, "tf_gamerules")
+    if (NetProps.GetPropInt(gamerules, "m_nForceUpgrades") == 2)
+    {
+        upgrade_state = UpgradeState.enabled_by_map
+    } else {
+        upgrade_state = UpgradeState.initial
+    }
+}
+
+
+// Are any form of upgrades present? (MvM OR our custom system)
+function UpgradesPresent()
+{
+    switch (upgrade_state)
+    {
+        case UpgradeState.enabled_by_map:
+            // HACK: On supertest, ignore the default upgrades so our plugin will work anyway
+            if (GetMapName() == "supertest")
+                return false
+        case UpgradeState.enabled_by_script:
+            return true
+    }
+    return false
+}
+
+function UpgradesEnabled()
+{
+    return upgrade_state == UpgradeState.enabled_by_script
+}
+
+function EnableUpgrades()
+{
+    if (UpgradesPresent())
+    {
+        printl("Upgrades are present, not reenabling them!")
+        return false
+    }
+    upgrade_state = UpgradeState.enabled_by_script
+    // for disposable sentries, and possible some other BS
+    ForceEnableUpgrades(2)
+
+    BuildUpgradeStation()
+    return true
+}
+
+function DisableUpgrades()
+{
+    if (upgrade_state == UpgradeState.enabled_by_map)
+    {
+        printl("NOT DEALING WITH FREAKY FAIR BS, NOT DISABLING UPGRADES ON FREAKY FAIR")
+        return false
+    }
+    if (!UpgradesPresent())
+        return false
+    
+    upgrade_state = UpgradeState.disabled_by_script
+    ForceEnableUpgrades(0)
+    RevokeAllPlayerUpgrades(true)
+    for (local i = 1; i <= MAX_PLAYERS; i++)
+    {
+        local player = EntIndexToHScript(i)
+        if (player != null && player.IsValid() && (player instanceof CTFPlayer))
+        {
+            CloseMenuFor(player)
+        }
+    }
+    return true
+}
+
+// tel aviv impressed
+function BuildUpgradeStation()
+{
+    if (Entities.FindByClassname(null, "func_upgradestation") != null)
+        return
+    SpawnEntityFromTable("func_upgradestation", {
+        origin = Vector(0, 0, 0)
+    })
+}
 
 // PLAYER DOOHICKEYS
 function GetPlayerName(player)
@@ -69,8 +226,24 @@ function CreatePlayerScriptScopeAndVariables(player)
     player.ValidateScriptScope()
     player.GetScriptScope().current_effect <- "none"
     player.GetScriptScope().is_in_effect <- false
+    // tel aviv impressed
+    player.GetScriptScope().ResetEffect <- ResetEffectOnPlayer
 }
 
+/** 
+ * @type {function}
+ * @param {CTFPlayer} player
+ */
+function ResupplyPlayerNoRefill(player)
+{
+    local cur_health = player.GetHealth()
+    local is_at_max = cur_health >= player.GetMaxHealth()
+    player.Regenerate(false)
+    if (cur_health < player.GetMaxHealth() && !is_at_max)
+    {
+        player.SetHealth(cur_health)
+    }
+}
 function GetPlayerCanteen(player)
 {
     for (local item = player.FirstMoveChild(); item != null; item = item.NextMovePeer())
@@ -174,7 +347,7 @@ local function FindPlayersByName(name, opts = {})
     // trailing * :eyes:
     local search_str = name + "*"
     local matching = []
-    for (local i = 1; i <= MAX_PLAYERS; i++)
+    for (local i = 1; i <= MAX_CLIENTS; i++)
     {
         local player = EntIndexToHScript(i)
         if (player != null && player.IsValid() && (player instanceof CTFPlayer))
@@ -236,6 +409,176 @@ local function Join(arr, with)
 
 
 // UPGRADE DOOHICKEYS
+
+// #region canteen
+// freaky region....
+
+
+// ???
+local ReverseCanteenType = [
+    "none",
+    "kritz",
+    "uber",
+    "ammo",
+    "engi_quickbuild"
+]
+
+
+local function GetCanteenTypeID(name)
+{
+    return ReverseCanteenType.find(name)
+}
+
+local function SimpleCanteenMessage(name)
+{
+    return " has used a " + EFFECTPRINTCOLOUR + name + DEFAULTPRINTCOLOUR + " Canteen"
+}
+
+// freaky fair hours
+local canteen_table = {
+    kritz = {name = "Crit Boost", message = SimpleCanteenMessage("KRITZ")},
+    uber = {name = "ÜberCharge", message = SimpleCanteenMessage("ÜBER")},
+    ammo = {name = "Ammo Refill", message = SimpleCanteenMessage("AMMO REFILL")},
+    engi_quickbuild = { name = "Instabuild", message = SimpleCanteenMessage("INSTABUILD")}
+}
+
+local effects_table = {
+    kritz = {
+        behavior = function(params) { params.player.AddCondEx(TF_COND_CRITBOOSTED_USER_BUFF, params.duration, params.player) },
+        reset_behavior = function(_params) {},
+        requirements_check = @(_p) true,
+        duration = 10,
+        message = "",
+        player_tlk = "",
+        sounds_on_use = ["weapons/weapon_crit_charged_off.wav"]
+    },
+    uber = {
+        behavior = function(params) { params.player.AddCondEx(TF_COND_INVULNERABLE_USER_BUFF, params.duration, params.player) },
+        reset_behavior = function(_params) {},
+        requirements_check = @(_p) true,
+        duration = 10,
+        message = "",
+        player_tlk = "",
+        sounds_on_use = ["player/invulnerable_on.wav"]
+    },
+    ammo = {
+        behavior = function(params) { params.player.AddCustomAttribute("refill_ammo", 1, params.duration) },
+        reset_behavior = function(_params) {},
+        requirements_check = @(_p) true,
+        duration = 5,
+        message = "",
+        player_tlk = "",
+        sounds_on_use = ["weapons/dispenser_generate_metal.wav"]
+    },
+    engi_quickbuild = {
+        behavior = function(params) {
+                params.player.AddCustomAttribute("building instant upgrade", 1, params.duration)
+        },
+        reset_behavior = function(_params) {},
+        requirements_check = @(_p) true,
+        duration = 5,
+        message = "",
+        player_tlk = "",
+        sounds_on_use = []
+    }
+}
+
+local function GetCanteenKind(entity)
+{
+    if (entity != null && entity.IsValid())
+    {
+        return ReverseCanteenType[entity.GetAttribute(CANTEEN_CONTENTS_ATTRIBUTE, 0)]
+    }
+    return "none"
+}
+
+local function GetCanteenName(kind)
+{
+    return canteen_table[kind].name
+}
+
+
+local function GetPotionEffect(player, canteen_type)
+{
+    local effect_type = canteen_type
+    if (effect_type == "none")
+        return "none"
+    if (effects_table[effect_type].requirements_check(player) == false) {
+        return "none"
+    }
+    return effect_type
+}
+
+
+function GiveNegativeCanteenUseFeedback(player, canteen)
+{
+    EmitSoundEx({
+        sound_name = CANT_USE_CANTEEN_SOUND,
+        origin = player.GetCenter(),
+        entity = player,
+        filter_type = RECIPIENT_FILTER_SINGLE_PLAYER
+    })
+    SetCanteenCharges(canteen, GetCanteenCharges(canteen) + 1)
+}
+function ApplyEffectOnPlayer(player, effect)
+{
+    local effect_entry = effects_table[effect]
+    local params = { player = player, duration = effect_entry.duration}
+
+    effect_entry.behavior(params)
+
+    local sound = effect_entry.sounds_on_use.len() > 0 ? effect_entry.sounds_on_use[RandomInt(0, effect_entry.sounds_on_use.len() - 1)] : ""
+    if (sound != "")
+    {
+        for(local noise_recipient; noise_recipient = Entities.FindByClassnameWithin(noise_recipient, "player", player.GetOrigin(), CANTEENNOISERANGE);)
+        {
+            EmitSoundEx({
+                sound_name = sound,
+                origin = player.GetCenter(),
+                entity = noise_recipient,
+                filter_type = RECIPIENT_FILTER_SINGLE_PLAYER
+            })
+        }
+    }
+
+    if (effect_entry.player_tlk != "") {
+        player.AcceptInput("SpeakResponseConcept", effect_entry.player_tlk + " randomnum:100", null, null)
+    }
+
+    player.GetScriptScope().is_in_effect = true
+    player.GetScriptScope().current_effect = effect
+    // tel aviv impressed
+    EntFireByHandle(player, "CallScriptFunction", "ResetEffect", effect_entry.duration, player, null)
+    
+}
+
+// tel aviv impressed
+function ResetEffectOnPlayer()
+{
+    local effect = activator.GetScriptScope().current_effect
+    local effect_entry = effects_table[effect]
+    local params = {player = activator, duration = effect_entry.duration}
+    effect_entry.reset_behavior(params)
+    activator.GetScriptScope().is_in_effect = false
+    activator.GetScriptScope().current_effect = "none"
+}
+
+function ResetAllEffectsOnPlayer(player)
+{
+    foreach (effect, entry in effects_table)
+    {
+        entry.reset_behavior({player = player, duration = 0})
+    }
+    player.GetScriptScope().is_in_effect = false
+    player.GetScriptScope().current_effect = "none"
+}
+// #endregion
+
+local function GetBuilder(obj)
+{
+    return NetProps.GetPropEntity(obj, "m_hBuilder")
+}
+
 local function GetUpgradeString(upgrade, level)
 {
     local vs = []
@@ -264,26 +607,124 @@ local function SetUpgrade(self, func_str, func_f, upgrade, level)
     }
 }
 
-local function ForceSetUpgrade(player, weapon, upgrade, level)
+const DEFAULT_OBJ_MAX_HEALTH = 150
+const MINI_STARTING_HEALTH = 100
+const OBJ_LEVEL_HEALTH_MULTIPLIER = 1.2
+local obj_max_healths = {
+    // LOL
+    obj_jumppad = 90,
+}
+
+local function EngyGetMaxHealthForCurrentLevel(player, obj)
+{
+    // SCUFFED AF!
+    local base_max_health = DEFAULT_OBJ_MAX_HEALTH
+    local is_mini = NetProps.GetPropBool(obj, "m_bMiniBuilding")
+    if (obj.GetClassname() in obj_max_healths)
+    {
+        base_max_health = obj_max_healths[obj.GetClassname()]
+    } else if (is_mini)
+    {
+        base_max_health = MINI_STARTING_HEALTH
+    }
+    local obj_level = NetProps.GetPropInt(obj, "m_iUpgradeLevel")
+    local max_health = base_max_health
+    // this is done _after_ we've applied the upgrade
+    // HACK: Because there's no CALL_ATTRIB_HOOK in vscript, I'm just enumerating all known attributes in vanilla & NOWP
+    local weapons = GetWeapons(player)
+    if (player != null && !NetProps.GetPropBool(obj, "m_bDisposableBuilding"))
+    {
+        foreach (_, weapon in weapons)
+        {
+            if (weapon != null)
+            {
+                max_health *= weapon.GetAttribute("engy building health bonus", 1.0)
+                max_health = max_health.tointeger()
+                // from NOWP - used on Rush Order
+                max_health *= weapon.GetAttribute("engy building health penalty FIX", 1.0)
+                max_health = max_health.tointeger()
+            }
+        }
+    }
+    
+    if (!is_mini && obj_level > 1)
+    {
+        local mult = pow(OBJ_LEVEL_HEALTH_MULTIPLIER, obj_level - 1)
+        max_health = (max_health * mult).tointeger()
+    }
+    return max_health
+}
+
+local function ForceSetUpgrade[this](player, weapon, upgrade, level)
 {
     if (weapon != null)
     {
+        local old_level = Bank.CurrentLevel(player, weapon, upgrade)
         weapon.ValidateScriptScope()
         weapon.GetScriptScope()[UPGRADES_KEY] <- true
         if (level > 0)
         {
             SetUpgrade(weapon, weapon.AddAttributeString, weapon.AddAttribute, upgrade, level)
         } else {
+            // Add it then remove it
+            SetUpgrade(weapon, weapon.AddAttributeString, weapon.AddAttribute, upgrade, 1)
             weapon.RemoveAttribute(upgrade.attribute)
         }
+        // hardcoding for select attributes
+        switch (upgrade.attribute)
+        {
+            case "engy disposable sentries":
+                if (old_level > level)
+                {
+                    // need to nuke all previous disposable sentries to prevent sadness
+                    for (local obj; obj = Entities.FindByClassname(obj, "obj_sentrygun");)
+                    {
+                        if (!obj.IsValid())
+                            continue
+                        if (GetBuilder(obj) != player)
+                            continue
+                        if (!NetProps.GetPropBool(obj, "m_bDisposableBuilding"))
+                            continue
+                        EntFireByHandle(obj, "RemoveHealth", "999", 0, null, null)
+                    }
+                }
+                break
+            case "engy building health bonus":
+                for (local obj; obj = Entities.FindByClassname(obj, "obj_*");)
+                {
+                    if (!obj.IsValid())
+                        continue
+                    if (GetBuilder(obj) != player) {
+                        continue
+                    }
+                    if (obj.GetClassname() == "obj_attachment_sapper")
+                        continue
+                    // This means the engi will need to repair their buildings after upping the level of this upgrade, which imo is a fine tradeoff
+                    local max_health = EngyGetMaxHealthForCurrentLevel(player, obj)
+                    local old_health = obj.GetHealth()
+                    // HACK! Instead of doing obj.SetMaxHealth, we do this so that we don't get a weird bug where
+                    // wrench hits wont repair the building 
+                    obj.AcceptInput("SetHealth", max_health.tostring(), null, null)
+                    if (old_health <= max_health)
+                    {
+                        obj.AcceptInput("RemoveHealth", (max_health - old_health).tostring(), null, null)
+                    }
+                    
+                }
+                break
+        }
     } else {
-        
         if (level > 0)
         {
             SetUpgrade(player, player.AddCustomAttributeString, player.AddCustomAttribute, upgrade, level)
         } else {
+            SetUpgrade(player, player.AddCustomAttributeString, player.AddCustomAttribute, upgrade, 1)
             player.RemoveCustomAttribute(upgrade.attribute)
         }
+    }
+    if (!delay_resupply)
+    {
+        ResupplyPlayerNoRefill(player)
     }
 }
 
@@ -297,10 +738,71 @@ function TrySetLevel(player, weapon, upgrade, level)
     return true
 }
 
+/** 
+ * @type {function}
+ * @param {CTFPlayer} player
+ */
+function RevokeAllUpgradesFrom(player, refund = false)
+{
+    delay_resupply = true
+    local weapons = GetWeapons(player)
+    local canteen = GetPlayerCanteen(player)
+    local balance = null
+    if (refund)
+    {
+        local account = Bank.GetAccountForPlayer(player)
+        if (account != null)
+        {
+            balance = account.balance
+        }
+    }
+    foreach (upgrade in UpgradeFile.upgrades.player_upgrades)
+    {
+        ForceSetUpgrade(player, null, upgrade, 0)
+    }
+    foreach (upgrade in UpgradeFiles.upgrades.item_upgrades)
+    {
+        foreach (_, weapon in weapons)
+        {
+            if (weapon != null)
+            {
+                ForceSetUpgrade(player, weapon, upgrade, 0)
+            }
+        }
+    }
+    delay_resupply = false
+    player.Regenerate(false)
+    Bank.ResetAccount(player)
+
+
+    if (canteen != null)
+    {
+        SetCanteenCharges(canteen, 0)
+        canteen.RemoveAttribute(CANTEEN_CONTENTS_ATTRIBUTE)
+    }
+    if (balance != null)
+    {
+        local account = Bank.GetAccountForPlayer(player)
+        account.balance = balance
+        Bank.ApplyCurrencyToPlayer(player)
+    }
+}
+
+function RevokeAllPlayerUpgrades(refund = false)
+{
+    for (local player; player = Entities.FindByClassname(player, "tf_player");)
+    {
+        if (player.IsValid()) {
+            RevokeAllUpgradesFrom(player, refund)
+        }
+    }
+}
+
 // MENUS
 function ShowLevelsMenu(player, weapon, upgrade)
 {
-    local opts = ["Remove 1", format("Add 1 for $%d", upgrade.cost), "Return", "Close"]
+    local cost = upgrade.GetCost(player, weapon)
+    local opts = ["Remove 1", format("Add 1 for $%d", cost), "Return", "Close"]
     local closeBtn = 3
     local level = Bank.CurrentLevel(player, weapon, upgrade)
     local cb = function[this](idx)
@@ -328,7 +830,7 @@ function ShowLevelsMenu(player, weapon, upgrade)
                     Bank.Balance(player))
                 )
             } else {
-                ClientPrint(player, HUD_PRINTTALK, format("Not enough money to upgrade %s (need $%d, have $%d)", upgrade.display, upgrade.cost, Bank.Balance(player)))
+                ClientPrint(player, HUD_PRINTTALK, format("Not enough money to upgrade %s (need $%d, have $%d)", upgrade.display, cost, Bank.Balance(player)))
             }
             ShowLevelsMenu(player, weapon, upgrade)
             return
@@ -355,11 +857,11 @@ function ShowPlayerMenu(player)
     local upgrades = []
     foreach (upgrade in UpgradeFile.upgrades.player_upgrades)
     {
-        if (upgrade.only_on != null && upgrade.only_on != player.GetPlayerClass())
+        if (!upgrade.CanApplyTo(player, null))
         {
             continue
         }
-        opts.append(format("%s (cur: %d) $%d", upgrade.display, Bank.CurrentLevel(player, null, upgrade), upgrade.cost))
+        opts.append(format("%s (cur: %d/%d) $%d", upgrade.display, Bank.CurrentLevel(player, null, upgrade), upgrade.levels, upgrade.GetCost(player, null)))
         upgrades.append(upgrade)
     }
     local title = format("Player Upgrades bal $%d", Bank.Balance(player))
@@ -389,17 +891,10 @@ function ShowWeaponSubMenu(player, weapon)
     local upgrades = []
     foreach (upgrade in UpgradeFile.upgrades.item_upgrades)
     {
-        if (!(upgrade.key in UpgradeFile.loaded_groups))
-        {
-            printl("key " + upgrade.key + " missing in loaded groups")
+        if (!upgrade.CanApplyTo(player, weapon))
             continue
-        }
-        local assigned_group =  UpgradeFile.loaded_groups[upgrade.key]
-        if (assigned_group.test(player, weapon))
-        {
-            opts.append(format("%s (cur: %d) $%d", upgrade.display, Bank.CurrentLevel(player, weapon, upgrade), upgrade.cost))
-            upgrades.append(upgrade)
-        }
+        opts.append(format("%s (cur: %d/%d) $%d", upgrade.display, Bank.CurrentLevel(player, weapon, upgrade), upgrade.levels, upgrade.GetCost(player, weapon)))
+        upgrades.append(upgrade)
     }
     local slot_name = ""
     switch (Slots.GetSlot(weapon))
@@ -452,6 +947,129 @@ function ShowWeaponSubMenu(player, weapon)
 }
 
 
+function ShowCanteenLevelsMenu(player, canteen, effect)
+{
+    local display_name = GetCanteenName(effect)
+    local bank = Bank.GetOrCreateBankForPlayer(player)
+    local class_entry = Bank.GetClassEntry(player)
+    local cost = UpgradeFile.upgrades.canteen_infos[effect].cost
+    local opts = ["Remove 1", format("Add 1 for $%d", cost), "Return", "Close"]
+    local closeBtn = 3
+    local level = GetCanteenCharges(canteen)
+    local cb = function[this](idx)
+    {
+        
+        switch (idx)
+        {
+            case 0:
+                if (level == 0)
+                {
+                    ClientPrint(player, HUD_PRINTTALK, "Already out of charges!")
+                } else {
+                    SetCanteenCharges(canteen, level - 1)
+                    class_entry.canteen_charges = level - 1
+                    class_entry.used -= cost
+                    ClientPrint(player, HUD_PRINTTALK, format("Removed one charge from Canteen (now have %d charge(s), balance $%d)", level - 1, Bank.Balance(player)))
+                }
+                break
+            case 1:
+                local current = GetCanteenKind(canteen)
+                if (level == 3 && current == effect)
+                {
+                    ClientPrint(player, HUD_PRINTTALK, "Already at max charges!")
+                } else if (Bank.Balance(player) < cost)
+                {
+                    ClientPrint(player, HUD_PRINTTALK, format("Not enough money to add charge. (need $%d, have $%d)", cost, Bank.Balance(player)))
+                } else {
+                    local current = GetCanteenKind(canteen)
+                    if (current != "none" && current != effect)
+                    {
+                        local current_display = GetCanteenName(current)
+                        local refund_per = UpgradeFile.upgrades.canteen_infos[current].cost
+                        class_entry.used -= level * refund_per
+                        ClientPrint(player, HUD_PRINTTALK, format("Refunding charges of %s (got $%d back)", current_display, refund_per * level))
+                        level = 0
+                    }
+                    SetCanteenCharges(canteen, level + 1)
+                    canteen.RemoveAttribute(CANTEEN_CONTENTS_ATTRIBUTE)
+                    canteen.AddAttribute(CANTEEN_CONTENTS_ATTRIBUTE, GetCanteenTypeID(effect), -1)
+                    class_entry.canteen_charges = level + 1
+                    ClientPrint(player, HUD_PRINTTALK, format("Added one charge of %s to Canteen (now have %d charge(s), balance $%d)", display_name, level + 1, Bank.Balance(player)))
+                }
+        }
+        if (idx != closeBtn)
+        {
+            ShowCanteenMenu(player, canteen)
+        }
+    }
+    local menu = GameMenu(format("%s bal: $%d, cur lvl: %d/3", display_name, Bank.Balance(player), level), opts, cb)
+    menu.show_to(player)
+}
+
+function ShowCanteenMenu(player, canteen)
+{
+    local title = "Canteen Upgrades"
+    if (canteen == null)
+    {
+        // could be abstracted into not having to send the entire fucking thing every time but lowk i dont gaf
+        local cb = function[this](idx)
+        {
+            switch (idx)
+            {
+                case 0:
+                    // cursed
+                    player.GenerateAndWearItem("Power Up Canteen (MvM)")
+                    // hopefully this works?
+                    ShowCanteenMenu(player, GetPlayerCanteen(player))
+                    break
+                case 1:
+                    ShowUpgradeMenu(player)
+                    break
+                default:
+                    // do nothing (let menu close)
+            }
+        }
+        local menu = GameMenu(title, ["Equip", "Return", "Close"], cb)
+        menu.show_to(player)
+    } else {
+        local opts = []
+        local names = []
+        local current = GetCanteenKind(canteen)
+        foreach (name, tbl in UpgradeFile.upgrades.canteen_infos)
+        {
+            if (tbl.group != null)
+            {
+                local group = UpgradeFile.loaded_groups[tbl.group]
+                if (!group.test(player, null))
+                {
+                    continue
+                }
+            }
+            local cost = tbl.cost
+            names.append(name)
+            if (name == current)
+            {
+                local amount = GetCanteenCharges(canteen)
+                opts.append(format("%s $%d (cur: %d)", GetCanteenName(name), cost, amount))
+            } else {
+                opts.append(format("%s $%d", GetCanteenName(name), cost))
+            }
+        }
+        local cb = function[this](idx)
+        {
+            if (idx < 0)
+            {
+                ShowUpgradeMenu(player)
+            } else {
+                ShowCanteenLevelsMenu(player, canteen, names[idx])
+            }
+        }
+        local menu = PaginatedGameMenu(title, opts, cb, { page_len = 4, close_name = "Return" })
+        menu.show_to(player)
+    }
+}
+
+
 
 function DumpUpgrades(player, weapon)
 {
@@ -460,13 +1078,7 @@ function DumpUpgrades(player, weapon)
         local upgrades = []
         foreach (upgrade in UpgradeFile.upgrades.item_upgrades)
         {
-            if (!(upgrade.key in UpgradeFile.loaded_groups))
-            {
-                printl("key " + upgrade.key + " missing in loaded groups")
-                continue
-            }
-            local assigned_group =  UpgradeFile.loaded_groups[upgrade.key]
-            if (assigned_group.test(player, weapon))
+            if (upgrade.CanApplyTo(player, weapon))
             {
                 upgrades.append(upgrade)
             }
@@ -493,17 +1105,15 @@ function DumpUpgrades(player, weapon)
         local upgrades = []
         foreach (upgrade in UpgradeFile.upgrades.player_upgrades)
         {
-            if (upgrade.only_on != null && upgrade.only_on != player.GetPlayerClass())
-            {
-                continue
+            if (upgrade.CanApplyTo(player, null)) {
+                upgrades.append(upgrade)
             }
-            upgrades.append(upgrade)
         }
         ClientPrint(player, HUD_PRINTCONSOLE, "PLAYER UPGRADED ATTRIBUTES")
         foreach (upgrade in upgrades)
         {
             local attr = player.GetCustomAttribute(upgrade.attribute, -1.0)
-            if (attr = -1.0)
+            if (attr == -1.0)
             {
                 attr = "unset"
             } else {
@@ -525,11 +1135,13 @@ function ShowUpgradeMenu(player)
     local pda = weapons.pda
     local sec_name = "Secondary"
     local melee_name = "Melee"
-    local opts = ["Player"]
-    local primary_index = 1
-    local secondary_index = 2
-    local melee_index = 3
-    local pda_index = 4
+    local opts = []
+    // Scuffed ordering, but I want the buttons pressed to match the button you press to swap to that item whenever possible
+    local primary_index = 0
+    local secondary_index = 1
+    local melee_index = 2
+    local pda_index = 3
+    local player_index = 4
     local canteen_index = 5
     local closeBtn = 6
     opts.append(primary != null ? "Primary" : null)
@@ -547,8 +1159,8 @@ function ShowUpgradeMenu(player)
     } else {
         opts.append(null)
     }
-    // canteen placeholder
-    opts.append(null)
+    opts.append("Player")
+    opts.append("Canteen")
     opts.append("Close")
 
     local cb = function[this](idx)
@@ -557,7 +1169,7 @@ function ShowUpgradeMenu(player)
         {
             return
         }
-        if (idx == 0)
+        if (idx == player_index)
         {
             ShowPlayerMenu(player)
         }
@@ -576,6 +1188,9 @@ function ShowUpgradeMenu(player)
         else if (idx == pda_index)
         {
             ShowWeaponSubMenu(player, pda)
+        } else if (idx == canteen_index)
+        {
+            ShowCanteenMenu(player, GetPlayerCanteen(player))
         }
     }
 
@@ -653,7 +1268,36 @@ function Command_PayPlayer(player, args)
         filter_type = RECIPIENT_FILTER_SINGLE_PLAYER,
         entity = player
     })
+}
 
+function Command_AddMoney(player, args)
+{
+    if (args.len() < 1)
+    {
+        ClientPrint(player, HUD_PRINTTALK, "need 1 arg to add money to urself")
+        return
+    }
+    local sAmount = args[0]
+    local iAmount = null
+    try {
+        iAmount = sAmount.tointeger()
+    } catch (e)
+    {
+        ClientPrint(player, HUD_PRINTTALK, "invalid number " + sAmount)
+        return
+    }
+
+    Bank.DoTransaction(player, Transaction.deposit, iAmount)
+}
+
+function Test_Enabled(player)
+{
+    if (!UpgradesEnabled())
+    {
+        ClientPrint(player, HUD_PRINTTALK, "Upgrades are disabled!")
+        return false
+    }
+    return true
 }
 
 function OnPlayerChat(player, text, _teamOnly) {
@@ -678,12 +1322,16 @@ function OnPlayerChat(player, text, _teamOnly) {
     {
         case "hupg":
         case "homo_upgrades":
-            ShowUpgradeMenu(player)
-
+            if (Test_Enabled(player)) {
+                ShowUpgradeMenu(player)
+            }
             return !parsed.isSilent
         case "hbal":
         case "hbalance":
-            ClientPrint(player, HUD_PRINTTALK, format("Your balance is $%d", Bank.Balance(player)))
+            if (Test_Enabled(player))
+            {
+                ClientPrint(player, HUD_PRINTTALK, format("Your balance is $%d", Bank.Balance(player)))
+            }
             return !parsed.isSilent
         case "dump_account":
             Bank.DumpAccountToConsole(player)
@@ -693,8 +1341,16 @@ function OnPlayerChat(player, text, _teamOnly) {
             return !parsed.isSilent
         case "homo_pay":
         case "hpay":
-            Command_PayPlayer(player, words.slice(1))
+            if (Test_Enabled(player)) {
+                Command_PayPlayer(player, words.slice(1))
+            }
             return !parsed.isSilent
+        case "hadd_money":
+            if (Test_Enabled(player)) {
+                Command_AddMoney(player, words.slice(1))
+            }
+            return !parsed.isSilent
+
     }
 
 	return true
@@ -753,7 +1409,14 @@ local function GiveBonuses(owner, attacker, assister, bonus)
 function PrecacheSounds()
 {
     PrecacheSound(DIRECT_PAYMENT_SOUND)
-
+    PrecacheSound(CANT_USE_CANTEEN_SOUND)
+    foreach (_, entry in effects_table)
+    {
+        foreach (path in entry.sounds_on_use)
+        {
+            PrecacheSound(path)
+        }
+    }
 }
 
 PrecacheSounds()
@@ -766,7 +1429,7 @@ ListenToGameEvent("player_spawn", function[this](params)
     local class_entry = player_entry.classes[player.GetPlayerClass()]
     local canteen = GetPlayerCanteen(player)
 
-    // reset effects
+    ResetAllEffectsOnPlayer(player)
 
     SetCanteenCharges(canteen, class_entry.canteen_charges)
     if (!IsPlayerABot(player))
@@ -838,8 +1501,43 @@ ListenToGameEvent("post_inventory_application", function[this](params)
     }
 }, UPGRADE_EVENT_LISTENER)
 
+ListenToGameEvent("player_used_powerup_bottle", function[this](params)
+{
+    local player = PlayerInstanceFromIndex(params.player)
+    local bank = Bank.GetOrCreateBankForPlayer(player)
+    local class_entry = Bank.GetClassEntry(player)
+    local canteen = GetPlayerCanteen(player)
+    local canteen_kind = GetCanteenKind(canteen)
+    local effect = GetPotionEffect(player, canteen_kind)
+    local player_cant_use = 
+        canteen_kind == "none" || 
+        player.InCond(TF_COND_STEALTHED) ||
+        player.InCond(TF_COND_STEALTHED_BLINK) ||
+        player.InCond(TF_COND_SHIELD_CHARGE) ||
+        player.GetScriptScope().is_in_effect ||
+        NetProps.GetPropBool(player, "m_Shared.m_bFeignDeathReady")
+
+    if (player_cant_use) {
+        GiveNegativeCanteenUseFeedback(player, canteen)
+        return
+    }
+
+    if (player.InCond(TF_COND_DISGUISED) || player.InCond(TF_COND_DISGUISING) || player.InCond(TF_COND_DISGUISE_WEARINGOFF)) {
+        player.RemoveDisguise()
+    }
+    ApplyEffectOnPlayer(player, effect)
+    local PLAYER_PRINT_COLOR = player.GetTeam() == TF_TEAM_RED ? REDPRINTCOLOUR : BLUPRINTCOLOUR
+    local printed_message = (PLAYER_PRINT_COLOR + GetPlayerName(player) + DEFAULTPRINTCOLOUR + canteen_table[canteen_kind].message + " " + effects_table[effect].message)
+    ClientPrint(null, HUD_PRINTTALK, printed_message)
+    local cost = UpgradeFile.upgrades.canteen_infos[canteen_kind].cost
+    class_entry.used -= cost
+    bank.burnt += cost
+    class_entry.canteen_charges--
+}, UPGRADE_EVENT_LISTENER)
+
 Entities.EnableEntityListening()
 
+// STOP CRASHING!!
 Hooks.Add(Entities, "OnEntityCreated", function(entity)
 {
     if (NetProps.HasProp(entity, "m_bForcePurgeFixedupStrings"))
@@ -848,3 +1546,10 @@ Hooks.Add(Entities, "OnEntityCreated", function(entity)
         NetProps.SetPropBool(entity, "m_bForcePurgeFixedupStrings", true)
     }
 }, UPGRADE_EVENT_LISTENER)
+
+// in case we ARE in freaky fair, delay it so their script runs first and we have time to not
+RunWithDelay(function[this]() {
+    printl("THOSE WHO UPGRADE")
+    TestUpgradeState()
+    EnableUpgrades()
+}, 0.1)

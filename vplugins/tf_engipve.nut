@@ -660,19 +660,6 @@ function DefaultClassEntry() {
 }
 
 // TODO: will this nuke freaky deaky fair?
-function GetPlayerSteamID(player)
-{
-	if (!("steamid" in player.GetScriptScore()))
-	{
-		local steamid = NetProps.GetPropString(player, "m_szNetworkIDString")
-		if (steamid == "BOT") {
-			steamid = "BOT" + (player_data.len() + 1)
-		}
-		player.GetScriptScope()["steamid"] <- steamid
-	}
-
-	return player.GetScriptScope()["steamid"]
-}
 
 function CreatePlayerEntry(player)
 {

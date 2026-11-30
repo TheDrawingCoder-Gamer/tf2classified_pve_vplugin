@@ -18,6 +18,14 @@ local class_map = {
     civilian = Constants.ETFClass.TF_CLASS_CIVILIAN
 }
 
+local function DebugPrint(message)
+{
+    if (developer() > 0)
+    {
+        printl(message)
+    }
+}
+
 local ParseGroup = function[this](kv)
 {
     local type = kv.GetKeyString("type")
@@ -69,7 +77,7 @@ class IsSlotGroup {
     }
     function test(player, weapon)
     {
-        return Slots.GetSlot(weapon) == this.slot
+        return weapon != null && Slots.GetSlot(weapon) == this.slot
     }
 }
 
@@ -179,9 +187,9 @@ class InstanceOfGroup {
         this.cls = value
     }
 
-    function test(player, weapon)
+    function test(_player, weapon)
     {
-        return weapon.GetClassname() == this.cls
+        return weapon != null && Matcher_NamesMatch(this.cls, weapon.GetClassname())
     }
 }
 
@@ -198,9 +206,45 @@ local DummyFalseGroup = {
     test = @(_p, _w) false
 }.setdelegate(SingletonDelegate)
 
+local DummyTrueGroup = {
+    test = @(_p, _w) true
+}.setdelegate(SingletonDelegate)
 
-// TODO
-group_classes["has_regen_bar"] <- DummyFalseGroup
+group_classes["never"] <- DummyFalseGroup
+group_classes["always"] <- DummyTrueGroup
+
+// SCUFFED AF!
+// i ASSUME this means "a bar that, once filled, gives you another charge of the item"
+local regen_matches = [
+    "tf2c_weapon_brick",
+    "tf2c_weapon_taser", // medic shock therapy, is this considered a regen bar?
+    "tf2c_weapon_umbrella",
+    "tf_weapon_bat*", // all bats
+    "tf_weapon_grenade_mirv", // used for dynamite pack
+    "tf_weapon_jar*", // all jars (jarate, milk, gas)
+    "tf_weapon_lunchbox*", // lunchbox has a "drink" subclass, so we capture that here
+    "tf_weapon_rocketpack", // IM UNSURE?
+    // spellbook TECHNICALLY has it, but I've never ever considered that to actually be a regen bar
+]
+
+local HasRegenBarGroup = {
+    test = function(_p, weapon)
+    {
+        if (weapon == null || !(weapon instanceof CBaseCombatWeapon))
+        {
+            return false
+        }
+        local cname = weapon.GetClassname()
+        foreach (match in regen_matches)
+        {
+            if (Matcher_NamesMatch(match, cname))
+                return true
+        }
+        return false
+    }
+}.setdelegate(SingletonDelegate)
+
+group_classes["has_regen_bar"] <- HasRegenBarGroup
 
 local upgrade_file = this
 
@@ -227,7 +271,7 @@ group_classes["group"] <- ReferenceGroup
 // HACK: On TF2C, weapon.IsMeleeWeapon isn't real, so i'm just using weapon slot and praying
 local IsMeleeGroup = {
     test = function(_p, weapon) {
-        return (weapon instanceof CBaseCombatWeapon) && weapon.GetSlot() == 2
+        return weapon != null && (weapon instanceof CBaseCombatWeapon) && weapon.GetSlot() == 2
     }
 }.setdelegate(SingletonDelegate)
 
@@ -235,33 +279,33 @@ local IsMeleeGroup = {
 group_classes["is_melee"] <- IsMeleeGroup
 
 local UsesClipsGroup = {
-    test = @(_p, weapon) (weapon instanceof CBaseCombatWeapon) && weapon.UsesClipsForAmmo1() && weapon.GetMaxClip1() > 1
+    test = @(_p, weapon) weapon != null && (weapon instanceof CBaseCombatWeapon) && weapon.UsesClipsForAmmo1() && weapon.GetMaxClip1() > 1
 }.setdelegate(SingletonDelegate)
 
 group_classes["uses_clips"] <- UsesClipsGroup
 
 
 local HasInfiniteReserveGroup = {
-    test = @(_p, weapon) (weapon.GetClassname() == "tf2c_weapon_heallauncher") || weapon.GetAttribute("energy weapon no ammo", 0) > 0
+    test = @(_p, weapon) weapon != null && (weapon.GetClassname() == "tf2c_weapon_heallauncher") || weapon.GetAttribute("energy weapon no ammo", 0) > 0
 }.setdelegate(SingletonDelegate)
 
 
 group_classes["has_infinite_reserve"] <- HasInfiniteReserveGroup
 
 local IsTeleporterPDAGroup = {
-    test = @(_p, weapon) (weapon instanceof CEconEntity) && weapon.GetAttribute("teleporter is jump pad", 0) != 0
+    test = @(_p, weapon) weapon != null && (weapon instanceof CEconEntity) && weapon.GetClassname() == "tf_weapon_pda_engineer_build" && weapon.GetAttribute("teleporter is jump pad", 0) == 0
 }.setdelegate(SingletonDelegate)
 
 group_classes["is_teleporter_pda"] <- IsTeleporterPDAGroup
 
 local CanAirblastGroup = {
-    test = @(_p, weapon) (weapon instanceof CEconEntity) && weapon.GetAttribute("airblast disabled", 0) == 0
+    test = @(_p, weapon) weapon != null && (weapon instanceof CEconEntity) && weapon.GetAttribute("airblast disabled", 0) == 0
 }.setdelegate(SingletonDelegate)
 
 group_classes["can_airblast"] <- CanAirblastGroup
 
 local ReloadsSinglyGroup = {
-    test = @(_p, weapon) (weapon instanceof CBaseCombatWeapon) && weapon.ReloadsSingly()
+    test = @(_p, weapon) weapon != null && (weapon instanceof CBaseCombatWeapon) && weapon.ReloadsSingly()
 }.setdelegate(SingletonDelegate)
 
 
@@ -270,6 +314,18 @@ group_classes["reloads_singly"] <- ReloadsSinglyGroup
 local ammo_types = {
     primary = 1,
     secondary = 2,
+    metal = 3,
+    grenades1 = 4,
+    grenades2 = 5
+}
+
+local function GetActualAmmoWeaponType(weapon)
+{
+    local value = weapon.GetAttribute("mod use custom ammo type", 0)
+    if (value != 0) {
+        return value
+    }
+    return weapon.GetPrimaryAmmoType()
 }
 
 class AmmoTypeGroup
@@ -286,7 +342,7 @@ class AmmoTypeGroup
     }
     function test(player, weapon)
     {
-        return (weapon instanceof CBaseCombatWeapon) && weapon.GetPrimaryAmmoType() == this.kind
+        return weapon != null && (weapon instanceof CBaseCombatWeapon) && GetActualAmmoWeaponType(weapon) == this.kind
     }
 }
 
@@ -322,7 +378,17 @@ local ProjectileType = {
     sentry_rocket = 27,
     bread_monster = 28,
     jar_gas = 29,
-    flame_ball = 30
+    flame_ball = 30,
+    // based on the thingie included with new old weapons pack
+    nail = 31,
+    brick = 32,
+    coil = 33,
+    mirv = 34,
+    tf2c_arrow = 35,
+    grenade_cyclops = 36,
+    healgrenade = 37,
+    ubergenerator = 38,
+    dart = 39
 }
 
 
@@ -330,26 +396,25 @@ local ProjectileType = {
 // so i'm keeping a map of all the builtin class defaults
 local projectile_maps = {
     tf2c_weapon_aagun = ProjectileType.bullet,
-    // tf2c_weapon_brick =
-    // tf2c_weapon_coilgun
-    // tf2c_weapon_cyclops
+    tf2c_weapon_brick = ProjectileType.brick,
+    tf2c_weapon_coilgun = ProjectileType.coil,
+    tf2c_weapon_cyclops = ProjectileType.grenade_cyclops,
     tf2c_weapon_doubleshotgun = ProjectileType.bullet,
-    // tf2c_weapon_heallauncher
+    tf2c_weapon_heallauncher = ProjectileType.healgrenade,
     tf2c_weapon_hunting_revolver = ProjectileType.bullet,
-    // tf2c_weapon_nailgun
-    // tf2c_weapon_tranq
+    tf2c_weapon_nailgun = ProjectileType.nail,
+    tf2c_weapon_tranq = ProjectileType.dart,
     tf_weapon_cannon = ProjectileType.cannonball,
     tf_weapon_charged_smg = ProjectileType.bullet,
     tf_weapon_cleaver = ProjectileType.cleaver,
-    // tf2c projectile arrow??????
-    // NOTE: This is a blatant lie (it uses a custom arrow type for tf2c), but that doesnt REALLY matter that much for our purposes
-    tf_weapon_compound_bow = ProjectileType.arrow
+    // TF2C arrow _doesn't_ support penetration, so I'm seperating it so that it doesnt end up getting upgrades it cant use
+    tf_weapon_compound_bow = ProjectileType.tf2c_arrow,
     tf_weapon_crossbow = ProjectileType.healing_bolt,
     tf_weapon_drg_pomson = ProjectileType.energy_ring,
     tf_weapon_flaregun = ProjectileType.flare,
     tf_weapon_flaregun_revenge = ProjectileType.flare,
     tf_weapon_grapplinghook = ProjectileType.grapplinghook,
-    // tf_weapon_grenade_mirv = mirv
+    tf_weapon_grenade_mirv = ProjectileType.mirv,
     tf_weapon_grenadelauncher = ProjectileType.pipebomb,
     tf_weapon_handgun_scout_primary = ProjectileType.bullet,
     tf_weapon_handgun_scout_secondary = ProjectileType.bullet,
@@ -404,7 +469,7 @@ class ProjectileTypeGroup {
     }
     function test(_p, weapon)
     {
-        if (!(weapon instanceof CEconEntity))
+        if (weapon == null || !(weapon instanceof CEconEntity))
         {
             return false
         }
@@ -423,120 +488,216 @@ class ProjectileTypeGroup {
 
 group_classes["projectile"] <- ProjectileTypeGroup
 
+class Upgrade
+{
+    key = null
+    name = null
+    display = null
+    attribute = null
+    increment = null
+    cap = null
+    base_cost = null
+    format_mode = null
+    levels = 0
+    needs_string = false
+    base_value = null
+    constructor(upgrade)
+    {
+        this.key = upgrade.GetName()
+        this.name = upgrade.GetKeyString("name")
+        this.attribute = upgrade.GetKeyString("attribute")
+        local arr = false
+        local i_str = upgrade.GetKeyString("increment")
+        if (i_str.find(" ") != null)
+        {
+            arr = true
+            local c_str = upgrade.GetKeyString("cap")
+            this.increment = []
+            this.cap = []
+            foreach (segment in split(i_str, " "))
+            {
+                this.increment.append(segment.tofloat())
+            }
+            foreach (segment in split(c_str, " "))
+            {
+                this.cap.append(segment.tofloat())
+            }
+            if (this.increment.len() != this.cap.len())
+            {
+                throw "mismatch in cap and increment length!"
+            }
+        } else {
+            this.increment = [upgrade.GetKeyFloat("increment")]
+            this.cap = [upgrade.GetKeyFloat("cap")]
+        }
+        this.base_cost = upgrade.GetKeyInt("cost")
+        this.format_mode = upgrade.GetKeyString("format_mode")
+        if (this.format_mode == "")
+        {
+            this.format_mode = "percentage"
+        }
+        // there's lowk levels to ts
+        if (this.format_mode == "additive")
+        {
+            this.base_value = array(cap.len(), 0.0)
+        } else {
+            this.base_value = array(cap.len(), 1.0)
+        }
+        local levels_arr = array(this.cap.len(), 0)
+        for (local i = 0; i < this.cap.len(); i++)
+        {
+            local lvl = 0
+            local inc = this.increment[i]
+            local c = this.cap[i]
+            local bv = this.base_value[i]
+            if (inc < 0)
+            {
+                while (bv > c)
+                {
+                    bv += inc
+                    lvl += 1
+                }
+            } else {
+                while (bv < c)
+                {
+                    bv += inc
+                    lvl += 1
+                }
+            }
+            levels_arr[i] = lvl
+        }
+
+        this.levels = levels_arr[0]
+        foreach (level in levels_arr)
+        {
+            if (level != this.levels)
+            {
+                printl("warning, mismatched autodetected level in array levels, freaky stuff may happen")
+            }
+        }
+
+        local display = this.name
+        if (!arr) {
+            switch (this.format_mode)
+            {
+                case "percentage":
+                    local v = this.increment[0] * 100.0
+                    display = format(this.name, v)
+                    break
+                case "inverted_percentage":
+                    local v = -this.increment[0] * 100.0
+                    display = format(this.name, v)
+                    break
+                case "additive":
+                    display = format(this.name, this.increment[0])
+            }
+        }
+        this.display = display
+        this.needs_string = arr
+    }
+
+    function CanApplyTo(player, weapon)
+    {
+        if (this.key in upgrade_file.loaded_groups)
+        {
+            local group = upgrade_file.loaded_groups[this.key]
+            return group.test(player, weapon)
+        }
+        if (weapon != null)
+        {
+            printl("WARNING: a weapon upgrade has no associated group!")
+        }
+        return true
+    }
+
+    function GetCost(player, weapon)
+    {
+        local cost = this.base_cost.tofloat()
+        foreach (discount in upgrade_file.upgrades.discounts)
+        {
+            if (discount.only_on != null && discount.only_on.find(this.key) == null)
+            {
+                DebugPrint("we aren't in list, continuing; for " + this.key + "; discount " + discount.name)
+                continue
+            }
+            if (discount.filter != null)
+            {
+                local group = upgrade_file.loaded_groups[discount.filter]
+                if (!group.test(player, weapon)) {
+                    DebugPrint("failed filter test for discount " + discount.name)
+                    continue
+                }
+            }
+            DebugPrint("discount " + discount.name + " matches " + this.key + "!")
+            switch (discount.action)
+            {
+                case "multiply":
+                    cost *= discount.value
+                    break
+                default:
+                    printl("FOR SOME FUCKING REASON WE SOMEHOW HAVE AN INVALID DISCOUNT TYPE")
+            }
+        }
+        return cost.tointeger()
+    }
+}
+
 upgrades <- {
     player_upgrades = [],
     item_upgrades = [],
     item_upgrade_map = {},
-    player_upgrade_map = {}
+    player_upgrade_map = {},
+    canteen_infos = {},
+    discounts = []
 }
 
-function SharedUpgradeLoader(upgrade)
+function ValidateFile()
 {
-    local name = upgrade.GetKeyString("name")
-    local attribute = upgrade.GetKeyString("attribute")
-    local arr = false
-    local i_str = upgrade.GetKeyString("increment")
-    local increment = null
-    local cap = null
-    if (i_str.find(" ") != null)
+    foreach (upgrade in upgrades.item_upgrades)
     {
-        arr = true
-        local c_str = upgrade.GetKeyString("cap")
-        increment = []
-        cap = []
-        foreach (segment in split(i_str, " "))
+        if (!(upgrade.key in loaded_groups))
         {
-            increment.append(segment.tofloat())
+            DebugPrint(format("WARNING! A weapon upgrade (%s) has no associated group (IT WILL ALWAYS APPEAR!)", upgrade.key))
         }
-        foreach (segment in split(c_str, " "))
-        {
-            cap.append(segment.tofloat())
-        }
-        if (increment.len() != cap.len())
-        {
-            throw "mismatch in cap and increment length!"
-        }
-    } else {
-        increment = [upgrade.GetKeyFloat("increment")]
-        cap = [upgrade.GetKeyFloat("cap")]
     }
-    local cost = upgrade.GetKeyInt("cost")
-    local format_mode = upgrade.GetKeyString("format_mode")
-    if (format_mode == "")
+    foreach (group_key, group in loaded_groups)
     {
-        format_mode = "percentage"
-    }
-    // there's lowk levels to ts
-    local levels = 0
-    local base_value = null
-    if (format_mode == "additive")
-    {
-        base_value = array(cap.len(), 0.0)
-    } else {
-        base_value = array(cap.len(), 1.0)
-    }
-    local levels_arr = array(cap.len(), 0)
-    for (local i = 0; i < cap.len(); i++)
-    {
-        local lvl = 0
-        local inc = increment[i]
-        local c = cap[i]
-        local bv = base_value[i]
-        if (inc < 0)
+        if (group instanceof ReferenceGroup)
         {
-            while (bv > c)
+            if (!(group.reference in loaded_groups))
             {
-                bv += inc
-                lvl += 1
-            }
-        } else {
-            while (bv < c)
-            {
-                bv += inc
-                lvl += 1
+                DebugPrint(format("ERROR! A reference group (%s) is pointing to a non-existent group (%s)! THIS WILL CAUSE BREAKAGE!", group_key, group.reference))
             }
         }
-        levels_arr[i] = lvl
     }
-
-    levels = levels_arr[0]
-    foreach (level in levels_arr)
+    foreach (key, canteen in upgrades.canteen_infos)
     {
-        if (level != levels)
+        if (canteen.group != null)
         {
-            printl("warning, mismatched autodetected level in array levels, freaky stuff may happen")
+            if (!(canteen.group in loaded_groups))
+            {
+                DebugPrint(format("ERROR! A canteens filter (canteen %s) is pointing to a non-existent group (group %s)! THIS WILL CAUSE BREAKAGE!", key, canteen.group))
+            }
         }
     }
-
-    local display = name
-    if (!arr) {
-        switch (format_mode)
+    foreach (discount in upgrades.discounts)
+    {
+        if (discount.filter != null && !(discount.filter in loaded_groups))
         {
-            case "percentage":
-                local v = increment[0] * 100.0
-                display = format(name, v)
-                break
-            case "inverted_percentage":
-                local v = -increment[0] * 100.0
-                display = format(name, v)
-                break
-            case "additive":
-                display = format(name, increment[0])
+            DebugPrint(format("ERROR! A discount's filter (discount %s) is pointing to a non-existent group (group %s)! THIS WILL CAUSE BREAKAGE!", discount.name, discount.filter))
+        }
+        if (discount.only_on != null)
+        {
+            foreach (key in discount.only_on)
+            {
+                if (!(key in upgrades.item_upgrade_map) && !(key in upgrades.player_upgrade_map))
+                {
+                    DebugPrint(format("WARNING! A key in a discount's (%s) only_on filter is pointing to a non-existent upgrade (%s)! This is probably unintended!", discount.name, key))
+                }
+            }
         }
     }
-    local tbl = {
-        name = name,
-        display = display,
-        key = upgrade.GetName(),
-        attribute = attribute,
-        increment = increment,
-        cap = cap,
-        levels = levels,
-        cost = cost,
-        base_value = base_value,
-        needs_string = arr
-    }
-    return tbl
+    
 }
 
 function LoadUpgrades()
@@ -546,6 +707,8 @@ function LoadUpgrades()
     upgrades.item_upgrades.clear()
     upgrades.player_upgrade_map.clear()
     upgrades.item_upgrade_map.clear()
+    upgrades.canteen_infos.clear()
+    upgrades.discounts.clear()
     local file = FileToKeyValues("tf2c_pve_upgrades.cfg")
     if (file == null) {
         return
@@ -566,7 +729,7 @@ function LoadUpgrades()
     {
         for (local upgrade = item_upgrades.GetFirstSubKey(); upgrade != null; upgrade = upgrade.GetNextKey())
         {
-            local tbl = SharedUpgradeLoader(upgrade)
+            local tbl = Upgrade(upgrade)
             upgrades.item_upgrades.append(tbl)
             upgrades.item_upgrade_map[tbl.key] <- tbl
         }
@@ -576,14 +739,83 @@ function LoadUpgrades()
     {
         for (local upgrade = player_upgrades.GetFirstSubKey(); upgrade != null; upgrade = upgrade.GetNextKey())
         {
-            local tbl = SharedUpgradeLoader(upgrade)
-            tbl.only_on <- null
-            if (!upgrade.IsKeyEmpty("only_on"))
-            {
-                tbl.only_on <- class_map[upgrade.GetKeyString("only_on")]
-            }
+            local tbl = Upgrade(upgrade)
             upgrades.player_upgrades.append(tbl)
             upgrades.player_upgrade_map[tbl.key] <- tbl
         }
     }
+    local canteen_upgrades = file.FindKey("CanteenUpgrades")
+    if (canteen_upgrades != null)
+    {
+        // HACK: For some reason ammo is being autocapitialized and i GENUINELY have no clue why
+        // so im forcing this to be lowercase
+        for (local entry = canteen_upgrades.GetFirstSubKey(); entry != null; entry = entry.GetNextKey())
+        {
+            // hack: no way to check type, so just pray no one enters 0 as a cost
+            if (entry.GetInt() != 0)
+            {
+                upgrades.canteen_infos[entry.GetName().tolower()] <- { cost = entry.GetInt(), group = null }
+            } else {
+                // try doing a more complicated system
+                local tbl = { cost = 0, group = null}
+                local cost_kv = entry.FindKey("cost")
+                if (cost_kv == null)
+                {
+                    throw "cost must either be defined inline, or as a 'cost' key inside a subtable (note that inline 0 doesnt work)"
+                }
+                tbl.cost = cost_kv.GetInt()
+                local group = entry.GetKeyString("filter_with")
+                if (group != "")
+                {
+                    tbl.group = group
+                }
+                upgrades.canteen_infos[entry.GetName().tolower()] <- tbl
+            }
+        }
+    }
+    local discounts = file.FindKey("Discounts")
+    if (discounts != null)
+    {
+        for (local entry = discounts.GetFirstSubKey(); entry != null; entry = entry.GetNextKey())
+        {
+            local action = entry.GetKeyString("action")
+            if (action == "")
+            {
+                throw "action must be specified"
+            }
+            // Not technically required but may god have mercy on your soul if u omit it
+            local filter = entry.GetKeyString("filter_with")
+            if (filter == "")
+                filter = null
+            local only_on = null
+            local only_on_kv = entry.FindKey("only_on")
+            if (only_on_kv != null)
+            {
+                only_on = []
+                for (local key = only_on_kv.GetFirstSubKey(); key != null; key = key.GetNextKey())
+                {
+                    only_on.append(key.GetString())
+                }
+            }
+            local value = null
+            switch (action)
+            {
+                case "multiply":
+                    value = entry.GetKeyFloat("value")
+                    break
+                default:
+                    throw "invalid action " + action
+            }
+            upgrades.discounts.append({
+                name = entry.GetName(),
+                action = action,
+                filter = filter,
+                only_on = only_on,
+                value = value
+            })
+        }
+    } else {
+        printl("so no discounts?")
+    }
+    ValidateFile()
 }

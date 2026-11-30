@@ -78,6 +78,7 @@ function SetupBankForPlayer(player)
     } else {
         bank[steamid] <- da_bank
     }
+    ApplyCurrencyToPlayer(player)
     return da_bank
 }
 
@@ -106,6 +107,12 @@ function GetOrCreateBankForPlayer(player)
     if (bank != null)
         return bank
     return SetupBankForPlayer(player)
+}
+
+function GetClassEntry(player)
+{
+    local f = GetOrCreateBankForPlayer(player)
+    return f.classes[player.GetPlayerClass()]
 }
 
 local function QuickBalance(bank, cls)
@@ -156,8 +163,18 @@ function SelectWeaponUpgrade(player, weapon, upgrade, level)
     }
     cls_bank.used += cost
     cls_bank.selected_weapon_upgrades[weaponID][upgrade.key] <- level
-
+    ApplyCurrencyToPlayer(player)
     return true
+}
+
+/** 
+ * @type {function}
+ * @param {CTFPlayer} player
+ */
+function ApplyCurrencyToPlayer(player)
+{
+    local balance = Balance(player)
+    player.SetCurrency(balance)
 }
 
 function SelectPlayerUpgrade(player, upgrade, level)
@@ -180,7 +197,7 @@ function SelectPlayerUpgrade(player, upgrade, level)
     }
     cls_bank.used += cost
     cls_bank.selected_player_upgrades[upgrade.key] <- level
-
+    ApplyCurrencyToPlayer(player)
     return true
 }
 
@@ -212,8 +229,26 @@ function DoTransaction(player, kind, amount, info = {})
             bank.balance -= amount
             break
     }
-
+    ApplyCurrencyToPlayer(player)
     return true
+}
+
+function ResetAccount(player)
+{
+    local account = GetBankForPlayer(player)
+    if (account != null)
+    {
+        account.balance = 0
+        account.burnt = 0
+        foreach (_, tbl in account.classes)
+        {
+            tbl.used = 0
+            tbl.selected_player_upgrades.clear()
+            tbl.selected_weapon_upgrades.clear()
+            tbl.canteen_charges = 0
+        }
+    }
+    ApplyCurrencyToPlayer(player)
 }
 
 function CurrentLevel(player, weapon, upgrade)
