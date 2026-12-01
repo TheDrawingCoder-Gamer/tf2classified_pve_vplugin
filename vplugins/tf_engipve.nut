@@ -157,6 +157,7 @@ function ReloadConfig() {
 
 ReloadConfig()
 
+::ROOT.TF2C_PVE_EngiPVE <- this
 ::ROOT.TF2C_PVE_ReloadConfig <- ReloadConfig.bindenv(this)
 
 const MAX_WEAPONS = 8

@@ -151,7 +151,7 @@ function SelectWeaponUpgrade(player, weapon, upgrade, level)
     } else {
         cls_bank.selected_weapon_upgrades[weaponID] <- {}
     }
-    local cost = (level - current_level) * upgrade.cost
+    local cost = (level - current_level) * upgrade.GetCost(player, weapon)
     if (cost > 0)
     {
         local balance = QuickBalance(bank, player.GetPlayerClass())
@@ -186,7 +186,7 @@ function SelectPlayerUpgrade(player, upgrade, level)
     {
         current_level = cls_bank.selected_player_upgrades[upgrade.key]
     }
-    local cost = (level - current_level) * upgrade.cost
+    local cost = (level - current_level) * upgrade.GetCost(player, null)
     if (cost > 0)
     {
         local balance = QuickBalance(bank, player.GetPlayerClass())

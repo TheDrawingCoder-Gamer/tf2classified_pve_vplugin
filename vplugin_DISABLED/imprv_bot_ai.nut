@@ -24,7 +24,7 @@ const TF_STUN_LOSER_STATE = 64
 
 local function DebugPrint(value)
 {
-    if (Convars.GetBool("developer"))
+    if (GetDeveloperLevel() > 0)
     {
         printl(value)
     }

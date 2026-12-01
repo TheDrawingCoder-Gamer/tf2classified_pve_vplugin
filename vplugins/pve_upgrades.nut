@@ -21,6 +21,7 @@ if (!("ConstantNamingConvention" in ::ROOT)) {
 
 // LOL
 local Self = this
+::PVE_Upgrades <- this
 
 IncludeScript("tfe_common/game_menu_controller")
 IncludeScript("include/chatlib")
@@ -57,18 +58,13 @@ const TF_SLOT_PDA2 = 4
 
 const CANTEEN_CONTENTS_ATTRIBUTE = "tf2c pve canteen contents"
 
+const SPOOFVALUE = 69420
+
 CANTEENNOISERANGE <- 1024
 
-Convars.RegisterConvar("tf_pve_upgrades_test", "0", 0)
+AdminTests <- {}
+IncludeScript("tfe_inc/admin_tests", AdminTests)
 
-sourcemod_enabled <- false
-
-// one who thinks...
-SendToServerConsole("sm_cvar test_cvar 1")
-if (Convars.GetBool("tf_pve_upgrades_test"))
-{
-    sourcemod_enabled = true
-}
 
 // SCUFFED AF!
 // When we're completely resetting a player, there's no need to resupply on each invidiual upgrade.
@@ -76,10 +72,15 @@ delay_resupply <- false
 
 function DebugPrint(message)
 {
-    if (developer() > 0)
+    if (GetDeveloperLevel() > 0)
     {
         printl(message)
     }
+}
+
+local function GetWeaponID(weapon)
+{
+    return NetProps.GetPropInt(weapon, "m_AttributeManager.m_Item.m_iItemDefinitionIndex")
 }
 
 local function queer_ent()
@@ -120,6 +121,67 @@ if (!("ConstantNamingConvention" in ::ROOT)) {
 	}
 }
 
+// Map[Int (weaponid), Map[String (attribute name), Float|Array[Float]]]
+local default_attributes = {}
+
+UpgradeFile.Upgrade.BaseLevelsFor <- function(weapon)
+{
+    local base_value = this.base_value
+    try
+    {
+        local wid = GetWeaponID(weapon)
+        // EAFP, if we're a player we end up throwing here so NO HARM NO FOUL!
+        local value = default_attributes[wid][this.attribute]
+        if (typeof value == "array")
+        {
+            base_value = value
+        }
+        else
+        {
+            base_value = [value]
+        }
+    } catch (e) {}
+    return base_value
+}
+
+UpgradeFile.Upgrade.ActualLevels <- function(weapon)
+{
+    local values = this.BaseLevelsFor(weapon)
+    if (values == this.base_value)
+        return this.levels
+    
+    local upward = this.increment[0] > 0
+    if ((upward && values[0] >= this.cap[0]) || (!upward && values[0] <= this.cap[0]))
+    {
+        // we're outside the cap, so we actually have no way to improve this
+        return 0
+    }
+    local levels = 0
+    local inc = this.increment[0]
+    local cap = this.cap[0]
+    local bv = values[0]
+    if (upward)
+    {
+        while (bv < cap)
+        {
+            bv += inc
+            levels += 1
+        }
+    }
+    else
+    {
+        while (bv > cap)
+        {
+            bv += inc
+            levels += 1
+        }
+    }
+    // If a weapon is so trashed in one stat that our upgrades would be unable to meet the cap, keep the normal cap
+    if (levels > this.levels)
+        return this.levels
+    return levels
+}
+
 // Enable/Disable Handling (BARE BONES RN!)
 
 enum UpgradeState
@@ -132,6 +194,18 @@ enum UpgradeState
 }
 
 upgrade_state <- UpgradeState.unset
+
+// FUCKED!
+// Returns the name _from the weapon class definition file_, so for tf2c_weapon_taser it returns the scripts/tf2c_weapon_taser file
+// Because FUCK YOU THATS WHY
+local function GetWeaponName(weapon)
+{
+    local name = weapon.GetName()
+    local loc_name = Localize.GetTokenAsUTF8(name)
+    if (loc_name != null)
+        return loc_name
+    return name
+}
 
 
 local function TestUpgradeState()
@@ -152,9 +226,11 @@ function UpgradesPresent()
     switch (upgrade_state)
     {
         case UpgradeState.enabled_by_map:
-            // HACK: On supertest, ignore the default upgrades so our plugin will work anyway
             if (GetMapName() == "supertest")
+            {
+                DebugPrint("Since we're on supertest, we're pretending the map doesn't have MvM upgrades enabled")
                 return false
+            }
         case UpgradeState.enabled_by_script:
             return true
     }
@@ -166,10 +242,14 @@ function UpgradesEnabled()
     return upgrade_state == UpgradeState.enabled_by_script
 }
 
-function EnableUpgrades()
+function EnableUpgrades(player = null)
 {
     if (UpgradesPresent())
     {
+        if (player != null)
+        {
+            ClientPrint(player, HUD_PRINTTALK, "Upgrades already enabled!")
+        }
         printl("Upgrades are present, not reenabling them!")
         return false
     }
@@ -181,10 +261,14 @@ function EnableUpgrades()
     return true
 }
 
-function DisableUpgrades()
+function DisableUpgrades(player = null)
 {
     if (upgrade_state == UpgradeState.enabled_by_map)
     {
+        if (player != null)
+        {
+            ClientPrint(player, HUD_PRINTTALK, "ON FREAKY FAIR!!! ABSOLUTELY NOT TOUCHING THAT!")
+        }
         printl("NOT DEALING WITH FREAKY FAIR BS, NOT DISABLING UPGRADES ON FREAKY FAIR")
         return false
     }
@@ -341,6 +425,27 @@ local function GetWeapons(player)
     }
 }
 
+local function SelectPlayersByTeam(team, opts = {})
+{
+    local no_bots = "no_bots" in opts ? opts.no_bots : true
+    local matching = []
+    for (local i = 1; i <= MAX_CLIENTS; i++)
+    {
+        local player = EntIndexToHScript(i)
+        if (player != null && player.IsValid() && (player instanceof CTFPlayer))
+        {
+            if (nobots && IsPlayerABot(player))
+                continue
+            if (team == -1 || player.GetTeam() == team)
+            {
+                matching.append(player)
+            }
+        }
+    }
+    return matching
+}
+
+
 local function FindPlayersByName(name, opts = {})
 {
     local no_bots = "no_bots" in opts ? opts.no_bots : true
@@ -372,6 +477,33 @@ local function FindSinglePlayerByName(name, opts = {})
         return matching[0]
     }
     return null
+}
+
+local function UnambiguousFindPlayers(name, opts = {})
+{
+    switch (name)
+    {
+        case "@blue":
+        case "@blu":
+            return SelectPlayersByTeam(TF_TEAM_BLUE, opts)
+        case "@red":
+            return SelectPlayersByTeam(TF_TEAM_RED, opts)
+        case "@yellow":
+        case "@ylw":
+            return SelectPlayersByTeam(5, opts)
+        case "@grn":
+        case "@green":
+            return SelectPlayersByTeam(4, opts)
+        case "@all":
+            return SelectPlayersByTeam(-1, opts)
+        default:
+            local res = FindSinglePlayerByName(name, opts)
+            if (res == null)
+            {
+                return []
+            }
+            return [res]
+    }
 }
 
 // UTIL
@@ -579,10 +711,11 @@ local function GetBuilder(obj)
     return NetProps.GetPropEntity(obj, "m_hBuilder")
 }
 
-local function GetUpgradeString(upgrade, level)
+local function GetUpgradeString(weapon, upgrade, level)
 {
+    local base_value = upgrade.BaseLevelsFor(weapon)
     local vs = []
-    foreach (v in ZipWith([upgrade.base_value, upgrade.increment], @(bv, i) bv + i * level))
+    foreach (v in ZipWith([base_value, upgrade.increment], @(bv, i) bv + i * level))
         vs.append(v);
     return Join(vs, " ")
 }
@@ -599,10 +732,10 @@ local function SetUpgrade(self, func_str, func_f, upgrade, level)
 {
     if (upgrade.needs_string)
     {
-        local v = GetUpgradeString(upgrade, level)
+        local v = GetUpgradeString(self, upgrade, level)
         func_str.call(self, upgrade.attribute, v)
     } else {
-        local v = GetUpgradeString(upgrade, level).tofloat()
+        local v = GetUpgradeString(self, upgrade, level).tofloat()
         func_f.call(self, upgrade.attribute, v, 0)
     }
 }
@@ -666,9 +799,9 @@ local function ForceSetUpgrade[this](player, weapon, upgrade, level)
         {
             SetUpgrade(weapon, weapon.AddAttributeString, weapon.AddAttribute, upgrade, level)
         } else {
-            // Add it then remove it
-            SetUpgrade(weapon, weapon.AddAttributeString, weapon.AddAttribute, upgrade, 1)
-            weapon.RemoveAttribute(upgrade.attribute)
+            // k
+            SetUpgrade(weapon, weapon.AddAttributeString, weapon.AddAttribute, upgrade, 0)
+            // weapon.RemoveAttribute(upgrade.attribute)
         }
         // hardcoding for select attributes
         switch (upgrade.attribute)
@@ -805,13 +938,14 @@ function ShowLevelsMenu(player, weapon, upgrade)
     local opts = ["Remove 1", format("Add 1 for $%d", cost), "Return", "Close"]
     local closeBtn = 3
     local level = Bank.CurrentLevel(player, weapon, upgrade)
+    local cap = upgrade.ActualLevels(weapon)
     local cb = function[this](idx)
     {
         
         if (idx >= 0 && idx < 2)
         {
             local new_level = idx == 0 ? level - 1 : level + 1
-            if (new_level > upgrade.levels)
+            if (new_level > cap)
             {
                 ClientPrint(player, HUD_PRINTTALK, "Already at max level!")
             }
@@ -844,7 +978,7 @@ function ShowLevelsMenu(player, weapon, upgrade)
             }
         }
     }
-    local menu = GameMenu(format("%s bal: $%d, cur lvl: %d/%d", upgrade.display, Bank.Balance(player), level, upgrade.levels), opts, cb)
+    local menu = GameMenu(format("%s bal: $%d, cur lvl: %d/%d", upgrade.display, Bank.Balance(player), level, cap), opts, cb)
     menu.show_to(player)
 }
 
@@ -893,7 +1027,11 @@ function ShowWeaponSubMenu(player, weapon)
     {
         if (!upgrade.CanApplyTo(player, weapon))
             continue
-        opts.append(format("%s (cur: %d/%d) $%d", upgrade.display, Bank.CurrentLevel(player, weapon, upgrade), upgrade.levels, upgrade.GetCost(player, weapon)))
+        local cap = upgrade.ActualLevels(weapon)
+        // if we can't add no more don't bother showing it
+        if (cap == 0)
+            continue
+        opts.append(format("%s (cur: %d/%d) $%d", upgrade.display, Bank.CurrentLevel(player, weapon, upgrade), cap, upgrade.GetCost(player, weapon)))
         upgrades.append(upgrade)
     }
     local slot_name = ""
@@ -915,6 +1053,7 @@ function ShowWeaponSubMenu(player, weapon)
             slot_name = "Invis Watch"
             break
     }
+    //slot_name = GetWeaponName(weapon)
     local title = format("%s Upgrades $%d", slot_name, Bank.Balance(player))
     local cb = function[this](idx)
     {
@@ -1272,18 +1411,28 @@ function Command_PayPlayer(player, args)
 
 function Command_AddMoney(player, args)
 {
-    if (args.len() < 1)
+    if (args.len() < 1 || args.len() > 2)
     {
-        ClientPrint(player, HUD_PRINTTALK, "need 1 arg to add money to urself")
+        ClientPrint(player, HUD_PRINTTALK, "hadd_money <amount> [target]")
         return
     }
     local sAmount = args[0]
+    local targets = [player]
+    if (args.len() == 2)
+    {
+        targets = UnambiguousFindPlayers(args[1])
+    }
     local iAmount = null
     try {
         iAmount = sAmount.tointeger()
     } catch (e)
     {
-        ClientPrint(player, HUD_PRINTTALK, "invalid number " + sAmount)
+        ClientPrint(player, HUD_PRINTTALK, "invalid amount " + sAmount)
+        return
+    }
+    if (targets.len() == 0)
+    {
+        ClientPrint(player, HUD_PRINTTALK, "invalid target " + args[1])
         return
     }
 
@@ -1295,6 +1444,19 @@ function Test_Enabled(player)
     if (!UpgradesEnabled())
     {
         ClientPrint(player, HUD_PRINTTALK, "Upgrades are disabled!")
+        return false
+    }
+    return true
+}
+
+
+
+function CheckPerms(player, flags)
+{
+    local p_flags = AdminTests.GetAdminFlags(player)
+    if ((p_flags & flags) != flags)
+    {
+        ClientPrint(player, HUD_PRINTTALK, "Need admin permissions for this command")
         return false
     }
     return true
@@ -1334,23 +1496,43 @@ function OnPlayerChat(player, text, _teamOnly) {
             }
             return !parsed.isSilent
         case "dump_account":
-            Bank.DumpAccountToConsole(player)
+            if (CheckPerms(player, AdminTests.AdminBitFlags.generic))
+            {
+                Bank.DumpAccountToConsole(player)
+            }
             return !parsed.isSilent
         case "dump_all_upgrades":
-            Command_DumpAllUpgrades(player)
+            if (CheckPerms(player, AdminTests.AdminBitFlags.generic))
+            {
+                Command_DumpAllUpgrades(player)
+            }
             return !parsed.isSilent
         case "homo_pay":
         case "hpay":
-            if (Test_Enabled(player)) {
+            if (Test_Enabled(player))
+            {
                 Command_PayPlayer(player, words.slice(1))
             }
             return !parsed.isSilent
+        case "homo_add_money":
         case "hadd_money":
-            if (Test_Enabled(player)) {
+            if (CheckPerms(player, AdminTests.AdminBitFlags.generic) && Test_Enabled(player))
+            {
                 Command_AddMoney(player, words.slice(1))
             }
             return !parsed.isSilent
-
+        case "homo_enable":
+            if (CheckPerms(player, AdminTests.AdminBitFlag.generic))
+            {
+                EnableUpgrades(player)
+            }
+            return !parsed.isSilent
+        case "homo_disable":
+            if (CheckPerms(player, AdminTests.AdminBitFlag.generic))
+            {
+                DisableUpgrades(player)
+            }
+            return !parsed.isSilent
     }
 
 	return true
@@ -1361,12 +1543,12 @@ local CloseMenuCopy = CloseMenuFor.bindenv(this)
 local function PlayerThink(player, ...)
 {
     local buttons = player.GetButtons()
-    if ((buttons & (IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT)) != 0)
+    if ((buttons & (IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_ATTACK | IN_ATTACK2 | IN_ATTACK3)) != 0)
     {
         CloseMenuCopy(player, true)
     }
 
-    return 1.0
+    return 0.2
 }
 
 local function BindThink(player)
@@ -1385,14 +1567,13 @@ const ASSIST_RATIO_MEDIC = 0.75
 
 local function GiveBonuses(owner, attacker, assister, bonus)
 {
-    // Skip if it isnt a bot, or if they killed themselves
-    if (owner.GetTeam() != TF_TEAM_RED || attacker == null)
+    if (attacker == null || attacker == owner)
     {
         return
     }
     Bank.DoTransaction(attacker, Bank.Transaction.deposit, bonus)
     // Sometimes you can assist yourself so lets _not_ do that?
-    if (assister != null && assister.GetTeam() != TF_TEAM_RED)
+    if (assister != null && assister.GetTeam() != owner.GetTeam())
     {
         local res = 0
         if (assister.GetPlayerClass() == TF_CLASS_MEDIC)
@@ -1474,6 +1655,44 @@ ListenToGameEvent("post_inventory_application", function[this](params)
                 continue
             }
             local wid = NetProps.GetPropInt(weapon, "m_AttributeManager.m_Item.m_iItemDefinitionIndex")
+            if (!HasUpgrades(weapon) && !(wid in default_attributes))
+            {
+                local tbl = {}
+                default_attributes[wid] <- tbl
+                foreach (upgrade in UpgradeFile.upgrades.item_upgrades)
+                {
+                    local attr = upgrade.attribute
+                    if (!(attr in tbl))
+                    {
+                        if (upgrade.needs_string)
+                        {
+                            local res = weapon.GetAttributeString(attr, "unset")
+                            if (res != "unset")
+                            {
+                                local as = split(res, " ")
+                                local is = []
+                                foreach (s in as)
+                                {
+                                    is.append(s.tofloat())
+                                }
+                                tbl[attr] <- is
+                            } else {
+                                // tbl[attr] <- null
+                            }
+                        }
+                        else
+                        {
+                            local res = weapon.GetAttribute(attr, SPOOFVALUE)
+                            if (res != SPOOFVALUE)
+                            {
+                                tbl[attr] <- res
+                            } else {
+                                // tbl[attr] <- null
+                            }
+                        }
+                    }
+                }
+            }
             if (wid in cls_bank.selected_weapon_upgrades && !HasUpgrades(weapon))
             {
                 // weapon _has_ selected upgrades but they aren't applied

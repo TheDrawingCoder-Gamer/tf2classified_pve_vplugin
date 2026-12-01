@@ -1,8 +1,11 @@
+// THIS SHIT BROKEN! DONT USE ME!
+
 #pragma semicolon 1
 #pragma newdecls required
 
 #include <sdktools>
-#include <sm_vscript_comms>
+#include <vscript_bridge>
+#include <string>
 
 #define MAX_PROXIES 7
 #define MAX_VSCRIPT_PARAMS 16
@@ -11,8 +14,28 @@
 #define SCOPE_NAME "sm-vscript-scope"
 #define PRESERVED_CLASSNAME "point_commentary_viewpoint"
 #define INVALID_VSCRIPT_HANDLE view_as<VScriptHandleInternal>(INVALID_HANDLE)
+#define ARG_NAME_LENGTH 6
+#define ARG_NAME_TEMPLATE "arg%i"
+
+#define RECEIVE_CALL_EVENT "call_sourcemod_function"
+#define SEND_CALL_EVENT "call_vscript_function"
+#define RESPOND_FROM_SOURCEMOD_EVENT "sourcemod_response"
+#define RESPOND_FROM_VSCRIPT_EVENT "vscript_response"
 
 // Parameter Types
+#define KEY_CUSTOM_EVENT "custom_event"
+#define KEY_SCOPE "scope"
+#define KEY_RETURN_TYPE "return_type"
+#define KEY_FUNC "func"
+#define KEY_PARAM_COUNT "param_count"
+#define KEY_PARAM_ARRAY "signatures"
+#define KEY_PARAM_REF "by_ref"
+#define KEY_PLUGIN_SOURCE "plugin"
+#define KEY_ERROR "error"
+
+// unused in tf2, but still registered by the game
+#define DUMMY_EVENT "tf_map_time_remaining"
+
 #define PROP_ENTITY "m_hEffectEntity"
 #define PROP_BOOL "m_bWrap"
 #define PROP_INT "m_iHealth"
@@ -50,6 +73,7 @@ static const char szParamTypeName[][] =
 
 enum struct VScriptCall
 {
+    Event event;
     int iParamCount;
     int iCurrentParam;
     eVScriptReturnType eReturnType;
@@ -63,6 +87,8 @@ enum struct VScriptCall
         this.iParamCount = 0;
         this.iCurrentParam = 0;
         this.szFunc = "\0";
+        this.event = CreateEvent(DUMMY_EVENT, true);
+        this.event.SetString(KEY_CUSTOM_EVENT, SEND_CALL_EVENT);
     }
 
     /*
@@ -71,34 +97,33 @@ enum struct VScriptCall
 
     void SetProxyScriptScope(eVScriptScope iScope)
     {
-        SetEntProp(iProxies[6], Prop_Data, PROP_SCOPE, iScope);
+        this.event.SetInt(KEY_SCOPE, view_as<int>(iScope));
     }
 
     void SetProxyFunction(char[] szFunc)
     {
-        SetEntPropString(iProxies[5], Prop_Data, PROP_FUNC, szFunc);
+        this.event.SetString(KEY_FUNC, szFunc);
     }
 
     void SetProxyParamCount(int iParamCount)
     {
-        SetEntProp(iProxies[6], Prop_Data, PROP_PARAM_COUNT, iParamCount);
+        this.event.SetInt(KEY_PARAM_COUNT, iParamCount);
     }
 
     void SetProxyReturnType(eVScriptReturnType eReturnType)
     {
-        SetEntProp(iProxies[6], Prop_Data, PROP_RETURN_TYPE, eReturnType);
+        this.event.SetInt(KEY_RETURN_TYPE, eReturnType);
     }
 
     void SetProxyParamArray(char[] szParams)
     {
-        SetEntPropString(iProxies[6], Prop_Send, PROP_PARAM_ARRAY, szParams);
+        this.event.SetString(KEY_PARAM_ARRAY, szParams);
     }
 
-    void PushProxyParameter(char[] szValue, eVScriptParamType eParamType)
+    void ValidateProxyPush(eVScriptParamType eParamType)
     {
         int iParamCount = this.iParamCount;
         int iCurrentParam = this.iCurrentParam;
-
         if (iCurrentParam == iParamCount)
         {
             ThrowError("Failed to call %s. Cannot push more than %i parameters.", 
@@ -111,31 +136,51 @@ enum struct VScriptCall
             ThrowError("Failed to call %s. Pushed the wrong type for parameter %i. Expected VScriptFunc_Push%s.", 
                 tCurrentCall.szFunc, iCurrentParam + 1, szParamTypeName[iParamType]);
         }
+    }
 
-        switch (this.iCurrentParam++)
-        {
-            case 0: SetEntPropString(iProxies[0], Prop_Data, "m_szMaterialName", szValue);
-            case 1: SetEntPropString(iProxies[0], Prop_Data, "m_szMaterialVar", szValue);
-            case 2: SetEntPropString(iProxies[0], Prop_Data, "m_szMaterialVarValue", szValue);
-            case 3: SetEntPropString(iProxies[1], Prop_Data, "m_szMaterialName", szValue);
-            case 4: SetEntPropString(iProxies[1], Prop_Data, "m_szMaterialVar", szValue);
-            case 5: SetEntPropString(iProxies[1], Prop_Data, "m_szMaterialVarValue", szValue);
-            case 6: SetEntPropString(iProxies[2], Prop_Data, "m_szMaterialName", szValue);
-            case 7: SetEntPropString(iProxies[2], Prop_Data, "m_szMaterialVar", szValue);
-            case 8: SetEntPropString(iProxies[2], Prop_Data, "m_szMaterialVarValue", szValue);
-            case 9: SetEntPropString(iProxies[3], Prop_Data, "m_szMaterialName", szValue);
-            case 10: SetEntPropString(iProxies[3], Prop_Data, "m_szMaterialVar", szValue);
-            case 11: SetEntPropString(iProxies[3], Prop_Data, "m_szMaterialVarValue", szValue);
-            case 12: SetEntPropString(iProxies[4], Prop_Data, "m_szMaterialName", szValue);
-            case 13: SetEntPropString(iProxies[4], Prop_Data, "m_szMaterialVar", szValue);
-            case 14: SetEntPropString(iProxies[4], Prop_Data, "m_szMaterialVarValue", szValue);
-            case 15: SetEntPropString(iProxies[5], Prop_Data, "m_szMaterialName", szValue);
-        }
+    void PushProxyParameter_String(char[] szValue, eVScriptParamType eParamType)
+    {
+        this.ValidateProxyPush(eParamType);
+        // ASSERT that only we ever call this function inside this file, thus we shouldn't be calling it with incorrect values
+
+        int i = this.iCurrentParam++;
+        char szArgProp[ARG_NAME_LENGTH];
+        FormatEx(szArgProp, sizeof(szArgProp), ARG_NAME_TEMPLATE, i);
+        this.event.SetString(szArgProp, szValue);
+    }
+    void PushProxyParameter_Int(int iValue, eVScriptParamType eParamType)
+    {
+        this.ValidateProxyPush(eParamType);
+        // ASSERT that only we ever call this function inside this file, thus we shouldn't be calling it with incorrect values
+
+        int i = this.iCurrentParam++;
+        char szArgProp[ARG_NAME_LENGTH];
+        FormatEx(szArgProp, sizeof(szArgProp), ARG_NAME_TEMPLATE, i);
+        this.event.SetInt(szArgProp, iValue);
+    }
+    void PushProxyParameter_Float(float fValue, eVScriptParamType eParamType)
+    {
+        this.ValidateProxyPush(eParamType);
+        // blah blah ASSERT oscs
+        int i = this.iCurrentParam++;
+        char szArgProp[ARG_NAME_LENGTH];
+        FormatEx(szArgProp, sizeof(szArgProp), ARG_NAME_TEMPLATE, i);
+        this.event.SetFloat(szArgProp, fValue);
+    }
+    void PushProxyParameter_Bool(bool bValue, eVScriptParamType eParamType)
+    {
+        this.ValidateProxyPush(eParamType);
+        // ASSERT that oyur gmaom gauy
+        int i = this.iCurrentParam++;
+        char szArgProp[ARG_NAME_LENGTH];
+        FormatEx(szArgProp, sizeof(szArgProp), ARG_NAME_TEMPLATE, i);
+        this.event.SetBool(szArgProp, bValue);
     }
 }
 
 public void OnPluginStart()
 {
+    HookEvent(DUMMY_EVENT, OnCustomEventFired, EventHookMode_Pre);
     if (GetEngineVersion() == Engine_TF2)
     {
         HookEvent("recalculate_holidays", OnRecalculateHoliday);
@@ -152,6 +197,96 @@ Action Command_VScriptCommsReload(int iClient, int iArgs)
 void OnRecalculateHoliday(Event hEvent, const char[] szName, bool bDontBroadcast)
 {
     InitializeProxies();
+}
+
+void RespondWithError(Event hEvent, const char[] reason)
+{
+    hEvent.SetString(KEY_ERROR, reason);
+}
+
+void HandleRecieveCall(Event hEvent)
+{
+    hEvent.SetString(KEY_CUSTOM_EVENT, RESPOND_FROM_SOURCEMOD_EVENT);
+    hEvent.SetString(KEY_ERROR, "Unknown uncaught error (check server console)");
+    char szSignatures[MAX_VSCRIPT_PARAMS];
+    // char szByRef[MAX_VSCRIPT_PARAMS];
+    char szFunctionName[128];
+    char szPluginName[128];
+    char szError[256];
+    int iParamCount;
+    hEvent.GetString(KEY_PARAM_ARRAY, szSignatures, sizeof(szSignatures), "\0");
+    // hEvent.GetString(KEY_PARAM_REF, szByRef, sizeof(szByRef), "\0");
+    hEvent.GetString(KEY_PLUGIN_SOURCE, szPluginName, sizeof(szPluginName), "\0");
+    hEvent.GetString(KEY_FUNC, szFunctionName, sizeof(szFunctionName), "\0");
+    iParamCount = hEvent.GetInt(KEY_PARAM_COUNT, 0);
+    // assert event was correctly defined
+    // TODO: actually test that the event isn't malformed!
+    Handle plugin = FindPluginByFile(szPluginName);
+    if (plugin == INVALID_HANDLE)
+    {
+        FormatEx(szError, sizeof(szError), "Invalid plugin %s", szPluginName);
+        RespondWithError(hEvent, szError);
+        return;
+    }
+    function fFunc = GetFunctionByName(plugin, szFunctionName);
+    if (fFunc == INVALID_FUNCTION)
+    {
+        FormatEx(szError, sizeof(szError), "Invalid function name %s", szFunctionName);
+        RespondWithError(hEvent, szError);
+        return;
+    }
+    Call_StartFunction(plugin, fFunc);
+    for (int i = 0; i < iParamCount; i++)
+    {
+        eVScriptParamType sig = view_as<eVScriptParamType>(szSignatures[i] - '0');
+        // bool bByRef = szByRef[i] == 'y';
+        if (!(VScriptParamType_Invalid < sig <= VScriptParamType_QAngle))
+        {
+            FormatEx(szError, sizeof(szError), "Invalid arg type %i for param %i", sig, i);
+            RespondWithError(hEvent, szError);
+            Call_Cancel();
+            return;
+        }
+        char propName[ARG_NAME_LENGTH];
+        FormatEx(propName, sizeof(propName), ARG_NAME_TEMPLATE, i);
+
+
+        switch (sig)
+        {
+            case VScriptParamType_Entity, VScriptParamType_Int:
+                int value = hEvent.GetInt(propName, 0);
+                // ASSERT that there is indeed an int param there
+                // TODO: By ref
+                Call_PushCell(value);
+            case VScriptParamType_Bool:
+                bool value = hEvent.GetBool(propName, false);
+                // ASSERT that there is indeed a bool param there
+                // TODO: By ref
+                Call_PushCell(value);
+            case VScriptParamType_Float:
+                float value = hEvent.GetFloat(propName, 0.0);
+                // ASSERT that there is indeed a float param there
+                // TODO: By ref
+                Call_PushFloat(value);
+            case VScript
+            
+        }
+
+    }
+    // I can't really know whats gonna be called and how the vscript caller
+    // could fuck it up, so we have a fallback error that prevents vscript from getting
+    // garbage data
+    hEvent.SetString(KEY_ERROR, "\0");
+}
+
+void OnCustomEventFired(Event hEvent, const char[] szName, bool bDontBroadcast)
+{
+    char szEventKind[64];
+    hEvent.GetString("custom_event", szEventKind, sizeof(szEventKind), "\0")
+    if (StrEqual(RECEIVE_CALL_EVENT, szEventKind))
+    {
+        HandleRecieveCall(hEvent);
+    }
 }
 
 public void OnMapStart()

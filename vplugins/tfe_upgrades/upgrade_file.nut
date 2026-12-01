@@ -20,7 +20,7 @@ local class_map = {
 
 local function DebugPrint(message)
 {
-    if (developer() > 0)
+    if (GetDeveloperLevel() > 0)
     {
         printl(message)
     }
@@ -215,14 +215,16 @@ group_classes["always"] <- DummyTrueGroup
 
 // SCUFFED AF!
 // i ASSUME this means "a bar that, once filled, gives you another charge of the item"
+// ATP THIS FUCKING MEANS NOTHING JESUS CHRIST
 local regen_matches = [
     "tf2c_weapon_brick",
-    "tf2c_weapon_taser", // medic shock therapy, is this considered a regen bar?
-    "tf2c_weapon_umbrella",
-    "tf_weapon_bat*", // all bats
+    "tf2c_weapon_taser", // WTF IS GOING ON WITH THIS THING. GOD.
+    // "tf2c_weapon_umbrella", // governed by different thing because fuck you
+    "tf_weapon_bat_giftwrap",
+    "tf_weapon_bat_wood",
     "tf_weapon_grenade_mirv", // used for dynamite pack
     "tf_weapon_jar*", // all jars (jarate, milk, gas)
-    "tf_weapon_lunchbox*", // lunchbox has a "drink" subclass, so we capture that here
+    //"tf_weapon_lunchbox*", // lunchbox has a "drink" subclass, so we capture that here // FUCK YOU, USES SOMETHING ELSE
     "tf_weapon_rocketpack", // IM UNSURE?
     // spellbook TECHNICALLY has it, but I've never ever considered that to actually be a regen bar
 ]
@@ -244,7 +246,23 @@ local HasRegenBarGroup = {
     }
 }.setdelegate(SingletonDelegate)
 
+local HasItemMeterGroup = {
+    test = function(_p, weapon)
+    {
+        // FUCK!
+        if (weapon == null || !(weapon instanceof CTFWeaponBase) || weapon.GetClassname() == "tf2c_weapon_taser")
+        {
+            return false
+        }
+
+        local attr =  weapon.GetAttribute("item_meter_charge_type", 0)
+        // worse than 9/11?
+        return attr > 0
+    }
+}.setdelegate(SingletonDelegate)
+
 group_classes["has_regen_bar"] <- HasRegenBarGroup
+group_classes["has_item_meter"] <- HasItemMeterGroup
 
 local upgrade_file = this
 
