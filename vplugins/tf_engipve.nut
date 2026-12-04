@@ -114,6 +114,9 @@ local is_round_active = false
 local team_round_timer = null
 
 difficultyMenu <- null
+botsMenu <- null
+
+//srand(Tim)
 
 function SetupDifficultyMenu()
 {
@@ -148,9 +151,31 @@ function SetupDifficultyMenu()
 	})
 }
 
+available_names <- []
+
+function ReloadNames() {
+	available_names.clear()
+	local mapper = array(global_config.names.len(), 0)
+	for (local i = 0; i < mapper.len(); i++)
+	{
+		mapper[i] = i
+	}
+	for (local i = 0; i < mapper.len(); i++)
+	{
+		local j = RandomInt(0, mapper.len() - 1)
+		local t = mapper[j]
+		mapper[j] = mapper[i]
+		mapper[i] = t
+	}
+	for (local i = 0; i < mapper.len(); i++)
+	{
+		available_names.append(global_config.names[mapper[i]])
+	}
+}
 
 function ReloadConfig() {
 	global_config = LoadConfig()
+	ReloadNames()
 	ApplyConfig(global_config)
 	SetupDifficultyMenu()
 }
@@ -266,12 +291,17 @@ function GetSoundName(cls)
 	return soundnames[cls]
 }
 
+
+
 function RenameBot(player)
 {
-	evilNames += 1
-	evilNames = evilNames % global_config.names.len()
+	if (available_names.len() == 0)
+	{
+		ReloadNames()
+	}
+
 	// ????
-	::SetFakeClientConVarValue(player, "name", global_config.names[evilNames])
+	::SetFakeClientConVarValue(player, "name", available_names.remove(0))
 }
 
 function EquipBotItems(player)
@@ -453,6 +483,10 @@ ListenToGameEvent("post_inventory_application", function(params)
 			// TODO: i love israel
 		}
 	}
+	if (player.GetTeam() == TF_TEAM_BLUE)
+	{
+		ApplyPlayerUpgrades(player)
+	}
 	// Israeli solution to an Israeli problem
 	// w/o this, a bot can slip through that doesn't get transformed
 	// NOTE: We ignore bots that aren't quota managed so that for testing, we can spawn friendly bots by appending "noquota" to the add command.
@@ -544,7 +578,65 @@ ListenToGameEvent("teamplay_round_win", function(params)
 
 }.bindenv(this), PVE_EVENT_LISTENER)
 
+
 local current_timer = ScheduleRepeat(Timer_UpdateRoundTime.bindenv(this), 0.5)
+
+local function LockSpawnDoors()
+{
+	// PEAK!
+	for (local entity; entity = Entities.FindByClassname(entity, "filter_activator_tfteam");)
+	{
+		if (entity == null)
+			continue
+		// will this crash? Joe
+		if (entity.GetTeam() == TF_TEAM_BLUE)
+			entity.SetTeam(4)
+	}
+}
+
+const SETUP_TIME = 30
+
+local function StartFakeSetupTime(time)
+{
+	ClientPrint(null, HUD_PRINTCENTER, "SETUP TIME STARTING!")
+	LockSpawnDoors()
+	for (local player; player = Entities.FindByClassname(player, "player");)
+	{
+		if (IsPlayerABot(player) && player.GetTeam() == TF_TEAM_RED && (player instanceof CTFBot))
+		{
+			player.SetShouldQuickBuild(true)
+		}
+		// SINCE THESE ARE ON THE PLAYER THESE SHOULD:tm: NOT CONFLICT WITH ANYTHING
+		// ignore overheal penalty, like normal setup time
+		player.AddCustomAttribute("ubercharge overheal rate penalty", 2.0, time)
+		// Add charge rate bonus matching that : )
+		player.AddCustomAttribute("ubercharge rate bonus", 3.0, time)
+	}
+}
+
+local function UnlockSpawnDoors()
+{
+	for (local entity; entity = Entities.FindByClassname(entity, "filter_activator_tfteam");)
+	{
+		if (entity == null)
+			continue
+		if (entity.GetTeam() == 4)
+			entity.SetTeam(TF_TEAM_BLUE)
+	}
+}
+
+local function EndFakeSetupTime()
+{
+	ClientPrint(null, HUD_PRINTCENTER, "SETUP OVER! GO GET EM!")
+	UnlockSpawnDoors()
+	for (local player; player = Entities.FindByClassname(player, "player");)
+	{
+		if (IsPlayerABot(player) && player.GetTeam() == TF_TEAM_RED && (player instanceof CTFBot))
+		{
+			player.SetShouldQuickBuild(false)
+		}
+	}
+}
 
 ListenToGameEvent("teamplay_round_start", function(params)
 {
@@ -572,26 +664,30 @@ ListenToGameEvent("teamplay_round_start", function(params)
 				ent.AcceptInput("Disable", "", null, null)
 			}
 		}
-		team_round_timer = Entities.FindByClassname(null, "team_round_timer")
-		// not all ctf maps have timers
-		if (team_round_timer == null)
-		{
-			team_round_timer = SpawnEntityFromTable("team_round_timer", {
-				setup_length = 30,
-				start_paused = true,
-				timer_length = 500,
-				max_length = 0
+		if (!IsInWaitingForPlayers()) {
+			local timer = SpawnEntityFromTable("team_round_timer", {
+				timer_length = SETUP_TIME,
+				max_timer_length = SETUP_TIME,
+				auto_countdown = false,
 			})
-		}
-		if (team_round_timer != null)
-		{
-			EntFireByHandle(team_round_timer, "SetSetupTime", "30", 0, null, null)
-			EntFireByHandle(team_round_timer, "ShowInHUD", "1", 0.5, null, null)
-			// TODO: Rebind doors in spawn such that they will swap their `filter_activator_tfteam` to the opposite team (or literally anything but OUR team)
-			// Then on setup time expirey, unlock oure gates
-			// do it this way because its PROBABLY generic enough that it will work on most CTF maps
-		} else {
-			printl("failed to setup timer?")
+			if (timer != null)
+			{
+				EntFireByHandle(timer, "ShowInHUD", "1", 0, null, null)
+				EntFireByHandle(timer, "Enable", "", 0, null, null)
+				EntFireByHandle(timer, "AutoCountdown", "0", 0, null, null)
+				timer.ValidateScriptScope()
+				timer.GetScriptScope()["Timer_Complete"] <- function()
+				{
+					EndFakeSetupTime()
+					self.Kill()
+					
+				}
+				
+				timer.ConnectOutput("OnFinished", "Timer_Complete")
+				StartFakeSetupTime(SETUP_TIME)
+			} else {
+				printl("failed to setup timer?")
+			}
 		}
 		
 	}
@@ -626,96 +722,25 @@ Hooks.Add(Entities, "OnEntityCreated", function(entity)
 	return true
 }.bindenv(this), GENERIC_EVENT_LISTENER)
 
-
-
-// MVM UPGRADES STUFF
-// thanks freaky fair and your "freakscript".....
-// and the original RTU sourcemod which has a suspicious amount of similarities to the freaky fair script it said it was inspired by
-// (i dont judge)
-
-const RTU_EVENT_LISTENER = "TF2CEngiPVE_RTU"
-/*
-local player_data = {}
-local upgrade_station = null
-
-enum UState {
-	error,
-	unset,
-	initial,
-	enabled_by_map,
-	enabled_by_rtu,
-	disabled_by_rtu
-}
-
-local Upgrades = {
-	state = UState.unset,
-	CheckInitia
-	Enable = function() {
-
+function ApplyPlayerUpgrades(player)
+{
+	foreach (attr in global_config.difficulties[currentDifficulty].player_attributes)
+	{
+		player.AddCustomAttribute(attr.name, attr.value, -1)
 	}
 }
 
-
-function DefaultClassEntry() {
-	return {canteen_charges = 0, spent = 0, burnt = 0, spawned_as_this_yet = false, weapons_used_since_last_refund = {}}
-}
-
-// TODO: will this nuke freaky deaky fair?
-
-function CreatePlayerEntry(player)
+function SwapAttributesOnWeapon(weapon, old, new)
 {
-	local entry = {
-		class_data = {
-			[TF_CLASS_SCOUT] = DefaultClassEntry(),
-			[TF_CLASS_SNIPER] = DefaultClassEntry(),
-			[TF_CLASS_SOLDIER] = DefaultClassEntry(),
-			[TF_CLASS_DEMOMAN] = DefaultClassEntry(),
-			[TF_CLASS_MEDIC] = DefaultClassEntry(),
-			[TF_CLASS_HEAVYWEAPONS] = DefaultClassEntry(),
-			[TF_CLASS_PYRO] = DefaultClassEntry(),
-			[TF_CLASS_SPY] = DefaultClassEntry(),
-			[TF_CLASS_ENGINEER] = DefaultClassEntry(),
-			[TF_CLASS_CIVILIAN] = DefaultClassEntry()
-		},
-		current_class = player.GetPlayerClass(),
-		is_fully_spawned = false,
-		is_refunding = false
+	foreach (attr in old)
+	{
+		weapon.RemoveAttribute(attr.name)
 	}
-	player_data[GetPlayerSteamID(player)] = entry
-	return entry
-}
-
-function PlayerEntryExists(player)
-{
-	return GetPlayerSteamID(player) in player_data
-}
-
-ListenToGameEvent("player_spawn", function(params)
-{
-	// if before game starts OR player hasnt been assigned a team
-	if (GetRoundState() == GR_STATE_PREGAME || params.team == 0) {
-		CreatePlayerScriptScopeAndVariables(GetPlayerFromUserID(params.userid))
-		return
+	foreach (attr in new)
+	{
+		weapon.AddAttribute(attr.name, attr.value)
 	}
-
-}.bindenv(this), RTU_EVENT_LISTENER)
-
-ListenToGameEvent("post_inventory_application", function(params)
-{
-	if (GetRoundState() == GR_STATE_PREGAME) {
-		return
-	}
-	local player = GetPlayerFromUserID(params.userid)
-
-
-
-}.bindenv(this), RTU_EVENT_LISTENER)
-*/
-
-
-
-
-
+}
 
 const YES_VOTE = "Yes"
 const NO_VOTE = "No"
@@ -726,22 +751,91 @@ function SwapDifficulty()
 	local nextDiffInfo = global_config.difficulties[targetDifficulty]
 	for (local i = 1; i < MAX_PLAYERS; i++) {
 		local ent = EntIndexToHScript(i)
-		if (ent != null && ent.IsPlayer() && IsPlayerABot(ent) && ent.GetTeam() == TF_TEAM_RED)
+		if (ent != null && ent.IsPlayer())
 		{
-			foreach (attr in curDiffInfo.attributes)
+			if (IsPlayerABot(ent) && ent.GetTeam() == TF_TEAM_RED)
 			{
-				ent.RemoveCustomAttribute(attr.name)
+				foreach (attr in curDiffInfo.attributes)
+				{
+					ent.RemoveCustomAttribute(attr.name)
+				}
+				foreach (attr in nextDiffInfo.attributes)
+				{
+					ent.AddCustomAttribute(attr.name, attr.value, -1)
+				}
+				local primary = null
+				local secondary = null
+				local melee = null
+				for (local i = 0; i < MAX_WEAPONS; i++)
+				{
+					local held_weapon = NetProps.GetPropEntityArray(ent, "m_hMyWeapons", i)
+					if (held_weapon == null || !held_weapon.IsValid())
+						continue
+					// god forgive me
+					switch (held_weapon.GetSlot())
+					{
+						case 0:
+							primary = held_weapon
+							break
+						case 1:
+							secondary = held_weapon
+							break
+						case 2:
+							melee = held_weapon
+							break
+					}
+				}
+				if (primary != null)
+				{
+					SwapAttributesOnWeapon(primary, curDiffInfo.weapon_attributes.primary, nextDiffInfo.weapon_attributes.primary)
+				}
+				if (secondary != null)
+				{
+					SwapAttributesOnWeapon(secondary, curDiffInfo.weapon_attributes.secondary, nextDiffInfo.weapon_attributes.secondary)
+				}
+				if (melee != null)
+				{
+					SwapAttributesOnWeapon(melee, curDiffInfo.weapon_attributes.melee, nextDiffInfo.weapon_attributes.melee)
+				}
+				// refills their health but thats lowk funny so i won't mitigate that
+				ent.Regenerate(false)
 			}
-			foreach (attr in nextDiffInfo.attributes)
+			else if (ent.GetTeam() == TF_TEAM_BLUE)
 			{
-				ent.AddCustomAttribute(attr.name, attr.value, -1)
+				foreach (attr in curDiffInfo.player_attributes)
+				{
+					ent.RemoveCustomAttribute(attr.name)
+				}
+				foreach (attr in nextDiffInfo.player_attributes)
+				{
+					ent.AddCustomAttribute(attr.name, attr.value, -1)
+				}
+				if (ent.IsAlive())
+				{
+					// i WILL mitigate it here tho, no fun allowed!
+					local curHealth = ent.GetHealth()
+					local oldMaxHealth = ent.GetMaxHealth()
+					ent.Regenerate(false)
+					local newMaxHealth = ent.GetMaxHealth()
+					if (curHealth > ent.GetMaxHealth())
+						ent.SetHealth(ent.GetMaxHealth())
+					else if (oldMaxHealth < newMaxHealth)
+					{
+						// if we increased health, then give the added health
+						ent.SetHealth(curHealth + (newMaxHealth - oldMaxHealth))
+					} else {
+						ent.SetHealth(curHealth)
+					}
+				}
 			}
+
 		}
 	}
 	foreach (cvar, value in nextDiffInfo.cvars)
 	{
 		Convars.SetStr(cvar, value)
 	}
+	
 
 	currentDifficulty = targetDifficulty
 	
@@ -765,8 +859,10 @@ function VoteExecute(details)
 
 	if (details == YES_VOTE)
 	{
+		ClientPrint(null, HUD_PRINTTALK, "Swapping to " + targetDifficulty)
 		SwapDifficulty()
 	} else {
+		ClientPrint(null, HUD_PRINTTALK, "Vote failed!")
 		FailVote()
 	}
 
@@ -829,6 +925,36 @@ function InititiateVote(when)
 	}
 }
 
+function Command_VoteDifficulty(player)
+{
+	if (GetRoundState() != GR_STATE_RND_RUNNING && !InMatchStartCountdown())
+		{
+			ClientPrint(player, HUD_PRINTTALK, "Can't vote for difficulty right now")
+			return
+		}
+		if (Time() < voteCooldownUntil)
+		{
+			ClientPrint(player, HUD_PRINTTALK, "Vote is on cooldown")
+			return
+		}
+
+		if (difficultyMenu == null) {
+			ClientPrint(player, HUD_PRINTTALK, "broken backend sorgy")
+			printl("FUCK!")
+			return
+		}
+		// printl(difficultyMenu)
+		ShowMenu(player, difficultyMenu)
+}
+
+function Command_VoteBots(player)
+{
+	if (GetRoundState() != GR_STATE_RND_RUNNING && !InMatchStartCountdown())
+	{
+		ClientPrint(player, HUD_PRINTTALK, "Can't vot")
+	}
+}
+
 function OnPlayerChat(player, text, teamOnly) {
 	local parsed = ParseChatCommand(text)
 	if (!parsed.isCommand) {
@@ -849,23 +975,7 @@ function OnPlayerChat(player, text, teamOnly) {
 
 	if (cmd == "votedifficulty")
 	{
-		if (GetRoundState() != GR_STATE_RND_RUNNING && GetRoundState() != GR_STATE_PREROUND)
-		{
-			ClientPrint(player, HUD_PRINTTALK, "Can't vote for difficulty right now")
-			return !parsed.isSilent
-		}
-		if (Time() < voteCooldownUntil)
-		{
-			ClientPrint(player, HUD_PRINTTALK, "Vote is on cooldown")
-			return !parsed.isSilent
-		}
-
-		if (difficultyMenu == null) {
-			ClientPrint(player, HUD_PRINTTALK, "FUCK!")
-			return !parsed.isSilent
-		}
-		// printl(difficultyMenu)
-		ShowMenu(player, difficultyMenu)
+		Command_VoteDifficulty(player)
 
 		return !parsed.isSilent
 	}

@@ -20,7 +20,6 @@ if (!("ConstantNamingConvention" in ::ROOT)) {
 }
 
 // LOL
-local Self = this
 ::PVE_Upgrades <- this
 
 IncludeScript("tfe_common/game_menu_controller")
@@ -48,6 +47,7 @@ const REDPRINTCOLOUR = "\x07FF3F3F"
 const BLUPRINTCOLOUR = "\x0799CCFF"
 
 const DIRECT_PAYMENT_SOUND = "vo/halloween_merasmus/hall2015_reward_01.mp3"
+const BONUS_PAYMENT_SOUND = "vo/mvm_bonus01.mp3"
 const CANT_USE_CANTEEN_SOUND = "replay/cameracontrolerror.wav"
 
 const TF_SLOT_PRIMARY = 0
@@ -64,7 +64,8 @@ CANTEENNOISERANGE <- 1024
 
 AdminTests <- {}
 IncludeScript("tfe_inc/admin_tests", AdminTests)
-
+VoteCommon <- {}
+IncludeScript("tfe_common/vote_common", VoteCommon)
 
 // SCUFFED AF!
 // When we're completely resetting a player, there's no need to resupply on each invidiual upgrade.
@@ -272,8 +273,13 @@ function DisableUpgrades(player = null)
         printl("NOT DEALING WITH FREAKY FAIR BS, NOT DISABLING UPGRADES ON FREAKY FAIR")
         return false
     }
-    if (!UpgradesPresent())
+    if (!UpgradesPresent()) {
+        if (player != null)
+        {
+            ClientPrint(player, HUD_PRINTTALK, "Upgrades already disabled!")
+        }
         return false
+    }
     
     upgrade_state = UpgradeState.disabled_by_script
     ForceEnableUpgrades(0)
@@ -481,7 +487,7 @@ local function FindSinglePlayerByName(name, opts = {})
 
 local function UnambiguousFindPlayers(name, opts = {})
 {
-    switch (name)
+    switch (name.tolower())
     {
         case "@blue":
         case "@blu":
@@ -497,6 +503,7 @@ local function UnambiguousFindPlayers(name, opts = {})
         case "@all":
             return SelectPlayersByTeam(-1, opts)
         default:
+            // intentionally passing the normal, non-case-modified string
             local res = FindSinglePlayerByName(name, opts)
             if (res == null)
             {
@@ -561,17 +568,17 @@ local function GetCanteenTypeID(name)
     return ReverseCanteenType.find(name)
 }
 
-local function SimpleCanteenMessage(name)
+local function SimpleCanteenMessage(name, article = "a")
 {
-    return " has used a " + EFFECTPRINTCOLOUR + name + DEFAULTPRINTCOLOUR + " Canteen"
+    return " has used " + article + " " + EFFECTPRINTCOLOUR + name + DEFAULTPRINTCOLOUR + " Canteen"
 }
 
 // freaky fair hours
 local canteen_table = {
     kritz = {name = "Crit Boost", message = SimpleCanteenMessage("KRITZ")},
-    uber = {name = "ÜberCharge", message = SimpleCanteenMessage("ÜBER")},
-    ammo = {name = "Ammo Refill", message = SimpleCanteenMessage("AMMO REFILL")},
-    engi_quickbuild = { name = "Instabuild", message = SimpleCanteenMessage("INSTABUILD")}
+    uber = {name = "ÜberCharge", message = SimpleCanteenMessage("ÜBER", "an")},
+    ammo = {name = "Ammo Refill", message = SimpleCanteenMessage("AMMO REFILL", "an")},
+    engi_quickbuild = { name = "Instabuild", message = SimpleCanteenMessage("INSTABUILD", "an")}
 }
 
 local effects_table = {
@@ -801,7 +808,10 @@ local function ForceSetUpgrade[this](player, weapon, upgrade, level)
         } else {
             // k
             SetUpgrade(weapon, weapon.AddAttributeString, weapon.AddAttribute, upgrade, 0)
-            // weapon.RemoveAttribute(upgrade.attribute)
+            local wid = GetWeaponID(weapon)
+            // if da attrib isnt specified then remove it so it doesnt show up in UI
+            if (!(wid in default_attributes) || !(upgrade.attribute in default_attributes[wid]))
+                weapon.RemoveAttribute(upgrade.attribute)
         }
         // hardcoding for select attributes
         switch (upgrade.attribute)
@@ -893,7 +903,7 @@ function RevokeAllUpgradesFrom(player, refund = false)
     {
         ForceSetUpgrade(player, null, upgrade, 0)
     }
-    foreach (upgrade in UpgradeFiles.upgrades.item_upgrades)
+    foreach (upgrade in UpgradeFile.upgrades.item_upgrades)
     {
         foreach (_, weapon in weapons)
         {
@@ -904,6 +914,7 @@ function RevokeAllUpgradesFrom(player, refund = false)
         }
     }
     delay_resupply = false
+    // does it matter?
     player.Regenerate(false)
     Bank.ResetAccount(player)
 
@@ -917,13 +928,13 @@ function RevokeAllUpgradesFrom(player, refund = false)
     {
         local account = Bank.GetAccountForPlayer(player)
         account.balance = balance
-        Bank.ApplyCurrencyToPlayer(player)
     }
+    Bank.ApplyCurrencyToPlayer(player)
 }
 
 function RevokeAllPlayerUpgrades(refund = false)
 {
-    for (local player; player = Entities.FindByClassname(player, "tf_player");)
+    for (local player; player = Entities.FindByClassname(player, "player");)
     {
         if (player.IsValid()) {
             RevokeAllUpgradesFrom(player, refund)
@@ -1338,7 +1349,27 @@ function ShowUpgradeMenu(player)
 }
 
 
-
+class HUPGVoteLogic extends VoteCommon.VoteLogic
+{
+    function GetVoteMessage(player, have, needed)
+    {
+        return format("%s wants to enable upgrades (%d/%d). Type /hupg to vote.", player.GetPlayerName(), have, needed)
+    }
+    function OnVotePassed()
+    {
+        ::PVE_Upgrades.EnableUpgrades(null)
+        ClientPrint(null, HUD_PRINTTALK, "Upgrades are now enabled!")
+    }
+    function ValidVote(player)
+    {
+        if (::PVE_Upgrades.UpgradesPresent()) {
+            ClientPrint(player, HUD_PRINTTALK, "Upgrades are already enabled!")
+            return false
+        }
+        return base.ValidVote(player)
+    }
+}
+local vote_logic = HUPGVoteLogic()
 
 
 function Command_DumpAllUpgrades(player)
@@ -1399,6 +1430,7 @@ function Command_PayPlayer(player, args)
         ClientPrint(player, HUD_PRINTTALK, error_info.message)
         return
     }
+    ClientPrint(player, HUD_PRINTTALK, format("Sent $%d to %s", iAmount, target.GetPlayerName()))
     Bank.DoTransaction(target, Transaction.deposit, iAmount)
     ClientPrint(target, HUD_PRINTCENTER, format("You received %d from %s!", iAmount, player.GetPlayerName()))
     EmitSoundEx({
@@ -1418,9 +1450,11 @@ function Command_AddMoney(player, args)
     }
     local sAmount = args[0]
     local targets = [player]
+    local target = "self"
     if (args.len() == 2)
     {
-        targets = UnambiguousFindPlayers(args[1])
+        target = args[1]
+        targets = UnambiguousFindPlayers(target)
     }
     local iAmount = null
     try {
@@ -1435,8 +1469,64 @@ function Command_AddMoney(player, args)
         ClientPrint(player, HUD_PRINTTALK, "invalid target " + args[1])
         return
     }
+    local target_display = ""
+    if (targets.len() == 1)
+    {
+        target_display = targets[0].GetPlayerName()
+    } else {
+        target_display = target.slice(1)
+    }
+    ClientPrint(player, HUD_PRINTTALK, format("Added $%d to %s", iAmount, target_display))
+    foreach (target2 in targets)
+    {
+        Bank.DoTransaction(target2, Transaction.deposit, iAmount)
+        ClientPrint(target2, HUD_PRINTCENTER, format("%s gave you a bonus of $%d!", player.GetPlayerName(), iAmount))
+        EmitSoundEx({
+            sound_name = BONUS_PAYMENT_SOUND,
+            channel = 7, // CHAN_VOICE2 (announcer),
+            filter_type = RECIPIENT_FILTER_SINGLE_PLAYER,
+            entity = target2
+        })
+    }
+    
+}
 
-    Bank.DoTransaction(player, Transaction.deposit, iAmount)
+function Command_HomoUpgrades(player)
+{
+    if (UpgradesEnabled())
+    {
+        ShowUpgradeMenu(player)
+    // only allow voting if 1. the map isnt enabled and 2. it wasnt disabled by admin
+    } else if (upgrade_state == UpgradeState.initial)
+    {
+        vote_logic.TryVote(player)
+    } else {
+        ClientPrint(player, HUD_PRINTTALK, "Can't vote to enable upgrades!")
+    }
+}
+
+function Command_EnableUpgrades(player)
+{
+    if (!CheckPerms(player, AdminTests.AdminBitFlag.generic))
+    {
+        return
+    }
+    if (EnableUpgrades(player))
+    {
+        ClientPrint(null, HUD_PRINTTALK, "Upgrades are enabled!")
+    }
+}
+
+function Command_DisableUpgrades(player)
+{
+    if (!CheckPerms(player, AdminTests.AdminBitFlag.generic))
+    {
+        return
+    }
+    if (DisableUpgrades(player))
+    {
+        ClientPrint(null, HUD_PRINTTALK, "Upgrades are now disabled.")
+    }
 }
 
 function Test_Enabled(player)
@@ -1484,9 +1574,7 @@ function OnPlayerChat(player, text, _teamOnly) {
     {
         case "hupg":
         case "homo_upgrades":
-            if (Test_Enabled(player)) {
-                ShowUpgradeMenu(player)
-            }
+            Command_HomoUpgrades(player)
             return !parsed.isSilent
         case "hbal":
         case "hbalance":
@@ -1590,6 +1678,7 @@ local function GiveBonuses(owner, attacker, assister, bonus)
 function PrecacheSounds()
 {
     PrecacheSound(DIRECT_PAYMENT_SOUND)
+    PrecacheSound(BONUS_PAYMENT_SOUND)
     PrecacheSound(CANT_USE_CANTEEN_SOUND)
     foreach (_, entry in effects_table)
     {
@@ -1640,21 +1729,28 @@ ListenToGameEvent("object_destroyed", function[this](params)
     GiveBonuses(owner, attacker, assister, OBJECT_BONUS)
 }, UPGRADE_EVENT_LISTENER)
 
+
+
 ListenToGameEvent("post_inventory_application", function[this](params)
 {
     local player = GetPlayerFromUserID(params.userid)
     if (player != null)
     {
+        if (player.GetPlayerClass() == 0)
+            return
+        DebugPrint("ON RESUPPLY")
+        local needs_resupply = false
         local bank = Bank.GetOrCreateBankForPlayer(player)
         local cls_bank = bank.classes[player.GetPlayerClass()]
         local weapons = GetWeapons(player)
+        // this will be called twice if we need a resupply but im lowkirkuinely ok with that since this isnt TOO bad
         foreach (_, weapon in weapons)
         {
             if (weapon == null || !weapon.IsValid())
             {
                 continue
             }
-            local wid = NetProps.GetPropInt(weapon, "m_AttributeManager.m_Item.m_iItemDefinitionIndex")
+            local wid = GetWeaponID(weapon)
             if (!HasUpgrades(weapon) && !(wid in default_attributes))
             {
                 local tbl = {}
@@ -1693,30 +1789,43 @@ ListenToGameEvent("post_inventory_application", function[this](params)
                     }
                 }
             }
-            if (wid in cls_bank.selected_weapon_upgrades && !HasUpgrades(weapon))
+            if (!HasUpgrades(weapon) && wid in cls_bank.selected_weapon_upgrades)
             {
+                delay_resupply = true
                 // weapon _has_ selected upgrades but they aren't applied
                 foreach (k, v in cls_bank.selected_weapon_upgrades[wid])
                 {
                     if (v == 0)
                         continue
+                    needs_resupply = true
                     local upgrade = UpgradeFile.upgrades.item_upgrade_map[k]
                     ForceSetUpgrade(player, weapon, upgrade, v)
                 }
+                weapon.GetScriptScope()[UPGRADES_KEY] <- true
+                delay_resupply = false
             } else if (!(wid in cls_bank.selected_weapon_upgrades)) {
                 // to say that "hey you pulled this out pal"
                 cls_bank.selected_weapon_upgrades[wid] <- {}
             }
         }
-        foreach (k, v in cls_bank.selected_player_upgrades)
+        if (!needs_resupply)
         {
-            if (v == 0)
-                continue
-            local upgrade = UpgradeFile.upgrades.player_upgrade_map[k]
-            ForceSetUpgrade(player, null, upgrade, v)
+            // nope
+            delay_resupply = true
+            foreach (k, v in cls_bank.selected_player_upgrades)
+            {
+                if (v == 0)
+                    continue
+                local upgrade = UpgradeFile.upgrades.player_upgrade_map[k]
+                ForceSetUpgrade(player, null, upgrade, v)
+            }
+            delay_resupply = false
+            // if there's currently a menu open for the player, force close it (to prevent sadness)
+            ForceCloseMenuFor(player)
         }
-        // if there's currently a menu open for the player, force close it (to prevent sadness)
-        ForceCloseMenuFor(player)
+        if (needs_resupply) {
+            ResupplyPlayerNoRefill(player)
+        }
     }
 }, UPGRADE_EVENT_LISTENER)
 
@@ -1754,6 +1863,12 @@ ListenToGameEvent("player_used_powerup_bottle", function[this](params)
     class_entry.canteen_charges--
 }, UPGRADE_EVENT_LISTENER)
 
+ListenToGameEvent("teamplay_round_start", function[this](params)
+{
+    DebugPrint("im in da club... straigh up revoking it...")
+    RevokeAllPlayerUpgrades(false)
+}, UPGRADE_EVENT_LISTENER)
+
 Entities.EnableEntityListening()
 
 // STOP CRASHING!!
@@ -1770,5 +1885,5 @@ Hooks.Add(Entities, "OnEntityCreated", function(entity)
 RunWithDelay(function[this]() {
     printl("THOSE WHO UPGRADE")
     TestUpgradeState()
-    EnableUpgrades()
+    //EnableUpgrades()
 }, 0.1)

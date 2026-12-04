@@ -111,6 +111,18 @@ function LoadDifficultyOverlay(config) {
 			diff.attributes.append(attr)
 		}
 	}
+	local pattrs_kv = config.FindKey("PlayerAttributes")
+	diff.player_attributes <- []
+	if (pattrs_kv != null)
+	{
+		for (local kv = pattrs_kv.GetFirstSubKey(); kv != null; kv = kv.GetNextKey())
+		{
+			local attr = {}
+			attr.name <- kv.GetName()
+			attr.value <- kv.GetFloat()
+			diff.player_attributes.append(attr)
+		}
+	}
 	diff.cvars <- {}
 	local cvars_kv = config.FindKey("Cvars")
 	if (cvars_kv != null)
@@ -156,7 +168,6 @@ function LoadConfig() {
 	for (local kv = names.GetFirstSubKey(); kv != null; kv = kv.GetNextKey()) {
 		names_ls.append(kv.GetString())	
 	}
-	local count = config.GetKeyInt("Count")
 	local difficulty = config.GetKeyInt("Difficulty")
 	local clazz = config.GetKeyString("Class")
 
@@ -199,11 +210,30 @@ function LoadConfig() {
 		difficulty_order.append("Normal")
 	}
 
+	local counts = {}
+	local count_order = []
+	local counts_kv = config.FindKey("BotCounts")
+	if (counts_kv != null)
+	{
+		for (local kv = counts_kv.GetFirstSubKey(); kv != null; kv = kv.GetNextKey())
+		{
+			local value = kv.GetInt()
+			counts[kv.GetName().tolower()] <- value
+			count_order.append(kv.GetName())
+		}
+	}
+	if (!("normal" in counts))
+	{
+		counts.normal <- 32
+		count_order.append("Normal")
+	}
+
 
 
 	return {
 		bot_class = clazz,
-		bot_count = count,
+		bot_counts = counts,
+		bot_counts_order = count_order,
 		bot_difficulty = difficulty,
 		weapons = weapons,
 		attributes = attributes,
@@ -219,7 +249,7 @@ function ApplyConfig(config)
 	Convars.SetBool("tf_bot_keep_class_after_death", true)
 	Convars.SetBool("tf_bot_reevaluate_class_in_spawnroom", false)
 	Convars.SetBool("tf_bot_auto_vacate", false)
-	Convars.SetInt("tf_bot_quota", config.bot_count)
+	Convars.SetInt("tf_bot_quota", config.bot_counts["normal"])
 	Convars.SetInt("tf_bot_difficulty", config.bot_difficulty)
 	Convars.SetBool("mp_disable_respawn_times", true)
 	Convars.SetInt("mp_teams_unbalance_limit", 0)
@@ -232,5 +262,5 @@ function ApplyConfig(config)
 	Convars.SetInt("tf_dropped_weapon_lifetime", 0)
 	// YOU KNOW WHY.
 	Convars.SetBool("tf2c_bot_random_loadouts", false)
-	Convars.SetInt("mp_timelimit", 360)
+	Convars.SetInt("mp_timelimit", 0)
 }

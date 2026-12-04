@@ -1,3 +1,5 @@
+local Bank = this
+
 function GetSteamID(player)
 {
 	if (!("steamid" in player.GetScriptScope()))
@@ -74,6 +76,11 @@ function SetupBankForPlayer(player)
     // ???
     if (steamid == "")
     {
+        if (GetDeveloperLevel() > 0)
+        {
+            printl("PLAYER DOESN'T HAVE STEAMID!")
+        }
+
         bank_uid[player.GetUserID()] <- da_bank
     } else {
         bank[steamid] <- da_bank
@@ -131,7 +138,30 @@ function Balance(player, cls = -1)
     {
         cls = player.GetPlayerClass()
     }
+    if (cls == 0)
+        return global_bonus
     return QuickBalance(bank, cls)
+}
+
+function PruneUnusuedAccounts()
+{
+    local exists = {}
+    for (local player; player = Entities.FindByClassname(player, "player");)
+    {
+        if (player != null && player.IsValid())
+        {
+            exists[GetSteamID(player)] <- true
+        }
+    }
+    // Unconditionally clear UID accounts (they are scuffed)
+    bank_uid.clear()
+    foreach (account, _ in bank)
+    {
+        if (!(account in exists))
+        {
+            delete bank[account]
+        }
+    }
 }
 
 // -> can afford it

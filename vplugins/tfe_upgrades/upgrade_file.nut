@@ -18,6 +18,13 @@ local class_map = {
     civilian = Constants.ETFClass.TF_CLASS_CIVILIAN
 }
 
+local gamemode_map = {
+    ctf = 1,
+    cp = 2,
+    // ???
+    payload = 3
+}
+
 local function DebugPrint(message)
 {
     if (GetDeveloperLevel() > 0)
@@ -505,6 +512,31 @@ class ProjectileTypeGroup {
 }
 
 group_classes["projectile"] <- ProjectileTypeGroup
+
+local grules = null
+
+class GamemodeGroup {
+    gamemode = 0
+    constructor(kv)
+    {
+        local value = kv.GetKeyString("value")
+        if (value == "")
+        {
+            throw "expected value for gamemode"
+        }
+        if (!(value in gamemode_map))
+        {
+            throw "invalid gamemode " + value
+        }
+        this.gamemode = gamemode_map[value]
+    }
+    function test(_p, _w)
+    {
+        if (grules == null || !grules.IsValid())
+            grules = Entities.FindByClassname(null, "tf_gamerules")
+        return NetProps.GetPropInt(grules, "m_nGameType") == this.gamemode
+    }
+}
 
 class Upgrade
 {
