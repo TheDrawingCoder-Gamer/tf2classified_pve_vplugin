@@ -165,8 +165,12 @@ function LoadConfig() {
 	}
 	local names = config.FindKey("Names")
 	local names_ls = []
-	for (local kv = names.GetFirstSubKey(); kv != null; kv = kv.GetNextKey()) {
-		names_ls.append(kv.GetString())	
+	if (names != null) {
+		for (local kv = names.GetFirstSubKey(); kv != null; kv = kv.GetNextKey()) {
+			names_ls.append(kv.GetString())	
+		}
+	} else {
+		names_ls = null
 	}
 	local difficulty = config.GetKeyInt("Difficulty")
 	local clazz = config.GetKeyString("Class")

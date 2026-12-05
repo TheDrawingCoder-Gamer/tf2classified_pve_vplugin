@@ -1691,6 +1691,28 @@ function PrecacheSounds()
 
 PrecacheSounds()
 
+function ReapplyPlayerUpgrades(player)
+{
+    local player_entry = Bank.GetOrCreateBankForPlayer(player)
+    local class_entry = player_entry.classes[player.GetPlayerClass()]
+    // nope
+    delay_resupply = true
+    foreach (k, v in class_entry.selected_player_upgrades)
+    {
+        if (v == 0)
+            continue
+        local upgrade = UpgradeFile.upgrades.player_upgrade_map[k]
+        ForceSetUpgrade(player, null, upgrade, v)
+    }
+    delay_resupply = false
+    player.Regenerate(true)
+}
+
+::TF2C_PVE_UPGRADES_ReapplyPlayerUpgrades <- function()
+{
+    PVE_Upgrades.ReapplyPlayerUpgrades(self)
+}
+
 ListenToGameEvent("player_spawn", function[this](params)
 {
     if (GetRoundState() == GR_STATE_PREGAME || params.team == 0) { CreatePlayerScriptScopeAndVariables(GetPlayerFromUserID(params.userid)); return; }
@@ -1700,6 +1722,10 @@ ListenToGameEvent("player_spawn", function[this](params)
     local canteen = GetPlayerCanteen(player)
 
     ResetAllEffectsOnPlayer(player)
+
+    
+    EntFireByHandle(player, "CallScriptFunction", "TF2C_PVE_UPGRADES_ReapplyPlayerUpgrades", 0, null, null)
+    Bank.ApplyCurrencyToPlayer(player)
 
     SetCanteenCharges(canteen, class_entry.canteen_charges)
     if (!IsPlayerABot(player))
@@ -1810,16 +1836,7 @@ ListenToGameEvent("post_inventory_application", function[this](params)
         }
         if (!needs_resupply)
         {
-            // nope
-            delay_resupply = true
-            foreach (k, v in cls_bank.selected_player_upgrades)
-            {
-                if (v == 0)
-                    continue
-                local upgrade = UpgradeFile.upgrades.player_upgrade_map[k]
-                ForceSetUpgrade(player, null, upgrade, v)
-            }
-            delay_resupply = false
+            
             // if there's currently a menu open for the player, force close it (to prevent sadness)
             ForceCloseMenuFor(player)
         }

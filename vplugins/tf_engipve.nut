@@ -1,8 +1,4 @@
-IncludeScript("tfe_inc/convar_binding")
 IncludeScript("include/chatlib")
-
-// "bulby why tf are you writing like this"
-// treesitter in neovim doesnt like this that much
 
 ::ROOT <- getroottable()
 if (!("ConstantNamingConvention" in ::ROOT)) {
@@ -20,13 +16,221 @@ if (!("ConstantNamingConvention" in ::ROOT)) {
 	}
 }
 
+local GameMenu = {}
+
 IncludeScript("tfe_inc/configuration")
-IncludeScript("tfe_inc/game_menu")
+IncludeScript("tfe_inc/game_menu", GameMenu)
+
+
+local TF2C_ENGIPVE = this
+
+const YES_VOTE = "Yes"
+const NO_VOTE = "No"
+const DEDICATED_SERVER_CALLER = 99
+
+class VoteController
+{
+	options = null
+	menu = null
+	vote_issue = null
+	vote_kind = ""
+	vote_id = ""
+	title_template = ""
+	response_template = ""
+	current = "normal"
+	target = ""
+	retry_when = null
+	retry_at = 0
+	/** @type {@(current: string, target: string)} */
+	on_success = null
+	// vote cooldown is global
+	// vote started is global
+
+	constructor(kind, title_template, response_template, on_success, options)
+	{
+		this.title_template = title_template
+		this.response_template = response_template
+		this.vote_kind = kind
+		this.vote_id = "TF2C_PVE_" + kind
+		this.on_success = on_success
+		this.options = options
+		this.SetupMenu()
+	}
+
+	function StartVote(when)
+	{
+		if (TF2C_ENGIPVE.voteStarted || Time() < TF2C_ENGIPVE.voteCooldownUntil)
+		{
+			return
+		}
+
+		if (VoteIssues.StartVote(this.vote_id, "", DEDICATED_SERVER_CALLER))
+		{
+			TF2C_ENGIPVE.voteStarted = true
+		}
+		else {
+			this.retry_when = when
+			this.retry_at = Time() + 5.0
+		}
+	}
+
+	function ReloadOptions(options)
+	{
+		this.options = options
+		this.SetupMenu()
+	}
+
+	function SetupMenu()
+	{
+		if (this.options == null) {
+			return
+		}
+		if (this.menu != null && this.menu.IsValid())
+		{
+			this.menu.Kill()
+		}
+		printl("setting up?")
+		// a closure is a poor mans object, i guess
+		local george = function(player, idx)
+		{
+			
+
+			local i = idx - 1
+			if (this.options.len() < i) {
+				printl("invalid index?")
+				return
+			} else if (this.options.len() == i) {
+				// selected "nvm" option
+				return
+			}
+			if (!this.ValidateVote(player))
+				return
+			local selected = this.options[i]
+			if (this.current == selected.tolower()) {
+				ClientPrint(player, HUD_PRINTTALK, "Already on this setting!")
+				return
+			}
+			this.target = selected
+			this.StartVote(0)
+		}.bindenv(this)
+		local freakyOrder = []
+		foreach (o in this.options) freakyOrder.append(o);
+		freakyOrder.append("Cancel")
+		this.menu = GameMenu.CreateMenu(this.vote_kind, freakyOrder, function(idx)
+		{
+			george(activator, idx)
+		})
+		printl("cmoplet setup? " + (this.menu == null).tostring())
+	}
+
+	function ExecuteVote(details)
+	{
+		TF2C_ENGIPVE.voteStarted = false
+		local tieBreak = VoteIssues.GetLastVoteTieBreak()
+		// ???
+		if (tieBreak == 1 || tieBreak == 2) {
+			ClientPrint(null, HUD_PRINTTALK, "Tie! Vote failed.")
+			details = NO_VOTE
+		}
+
+		if (details == YES_VOTE)
+		{
+			ClientPrint(null, HUD_PRINTTALK, format(this.response_template, this.target))
+			this.on_success(this.current, this.target.tolower())
+			this.current = this.target.tolower()
+		} else {
+			ClientPrint(null, HUD_PRINTTALK, "Vote failed!")
+			TF2C_ENGIPVE.FailVote()
+		}
+	}
+
+	function SetupMapIssue()
+	{
+		if (this.vote_issue != null)
+			return
+		
+		this.vote_issue = VoteIssues.CreateIssue(this.vote_id, {
+			Execute = this.ExecuteVote.bindenv(this),
+			IsApprovalVote = false,
+			GetVoteOptions = function () { return [YES_VOTE, NO_VOTE] },
+			GetDisplayString = function() { return format(this.title_template, this.target) }.bindenv(this),
+			GetVotePassedString = function() { return "The vote has spoken!"},
+			CanCallVote = function(caller, d) { return caller == DEDICATED_SERVER_CALLER }
+		})
+		if (this.vote_issue == null) {
+			return false
+		}
+		this.vote_issue.SetHiddenFromVoteMenu(true)
+		return true
+	}
+
+	function ValidateVote(player)
+	{
+		if (IsInWaitingForPlayers())
+		{
+			ClientPrint(player, HUD_PRINTTALK, "Can't start vote while waiting for players")
+			return false
+		}
+		if (Time() < TF2C_ENGIPVE.voteCooldownUntil)
+		{
+			ClientPrint(player, HUD_PRINTTALK, "Vote is on cooldown")
+			return false
+		}
+
+		if (this.menu == null || !this.menu.IsValid()) {
+			ClientPrint(player, HUD_PRINTTALK, "broken backend sorgy")
+			printl("FUCK!")
+			return false
+		}
+
+		return true
+	}
+
+
+	function AskToStartVote(player)
+	{
+		if (!this.ValidateVote(player))
+			return
+		// printl(difficultyMenu)
+		GameMenu.ShowMenu(player, this.menu)
+	}
+
+	function OnThink()
+	{
+		if (this.menu == null || !this.menu.IsValid())
+			this.SetupMenu()
+		if (!this.SetupMapIssue())
+			return
+
+		if (this.retry_when != null && Time() >= this.retry_at)
+		{
+			local w = this.retry_when
+			this.retry_when = null
+			this.StartVote(w)
+		}
+	}
+}
 
 global_config <- {}
 mapIssue <- null
-currentDifficulty <- "normal"
-targetDifficulty <- ""
+difficulty_controller <- VoteController(
+	"Difficulty",
+	"Swap to %s difficulty?",
+	"Swapping to %s difficulty",
+	function[this](current, target) { SwapDifficulty(current, target) },
+	null
+)
+bots_controller <- VoteController(
+	"Bots",
+	"Swap to %s bots?",
+	"Swapping to %s bots",
+	// TODO
+	function(current, target) {},
+	null
+)
+vote_controllers <- [difficulty_controller]
+currentBots <- "normal"
+targetBots <- ""
 voteStarted <- false
 voteCooldownUntil <- 0.0
 voteCompleted <- false
@@ -36,7 +240,7 @@ retryAt <- 0
 
 local seen_bots = {}
 
-const DEDICATED_SERVER_CALLER = 99
+
 
 local function queer_ent()
 {
@@ -73,8 +277,6 @@ function ScheduleRepeat(func, interval) {
 }
 
 
-local tf_pve_cvar = EConvars("tf2c_engipve")
-
 const C_ALLOW_RESPAWNROOM_BUILD	=	"tf2c_engipve_allow_respawnroom_build"
 const C_INSTA_REMOVE_SAPPER =		"tf2c_engipve_bot_sapper_insta_remove"
 const C_ALLOW_MASSACRE =		"tf2c_engipve_respawn_bots_on_round_end"
@@ -87,9 +289,9 @@ const C_RTU_COMBAT_TIMEOUT =		"tf2c_engipve_rtu_combat_timeout"
 
 // not really possible to do via vscript afaik, and besides, not allowing this prevents placing teleporters right under peoples feet as they spawn which PMO SO BAD!!!
 //tf_pve_cvar.RegisterConvar(C_ALLOW_RESPAWNROOM_BUILD, "1", "Can humans build in respawn room?", 0)
-tf_pve_cvar.RegisterConvar(C_INSTA_REMOVE_SAPPER, "1", "Bots remove sappers with just one hit", 0)
-tf_pve_cvar.RegisterConvar(C_ALLOW_MASSACRE, "0", "Should we instantly respawn bots during round end? (Engineer Massacre)", 0)
-tf_pve_cvar.RegisterConvar(C_CLEAR_GIBS, "1", "Should we clean up gibs to save edicts?", 0)
+Convars.RegisterConvar(C_INSTA_REMOVE_SAPPER, "0", "Bots remove sappers with just one hit", 0)
+Convars.RegisterConvar(C_ALLOW_MASSACRE, "0", "Should we instantly respawn bots during round end? (Engineer Massacre)", 0)
+Convars.RegisterConvar(C_CLEAR_GIBS, "1", "Should we clean up gibs to save edicts?", 0)
 //tf_pve_cvar.RegisterConvar(C_RTU_SYSTEM_ENABLED, "1", "Should we enable the rock the upgrades system? (voting for MvM upgrades)", 0)
 //tf_pve_cvar.RegisterConvar(C_RTU_THRESHOLD, "0.55", "Percentage of players needed to enable upgrades.", 0)
 //tf_pve_cvar.RegisterConvar(C_RTU_MULTISTAGE_RESET, "1", "Enable or disable resetting currency and upgrades on multi-stage map restarts/extensions", 0)
@@ -98,9 +300,6 @@ tf_pve_cvar.RegisterConvar(C_CLEAR_GIBS, "1", "Should we clean up gibs to save e
 
 
 
-tf_pve_cvar.Load()
-
-tf_pve_cvar.Save()
 
 //! PVE STUFF
 
@@ -117,39 +316,6 @@ difficultyMenu <- null
 botsMenu <- null
 
 //srand(Tim)
-
-function SetupDifficultyMenu()
-{
-	if (difficultyMenu != null && difficultyMenu.IsValid())
-	{
-		difficultyMenu.Kill()
-	}
-	// a closure is a poor mans object, i guess
-	local george = function[this](player, idx)
-	{
-		local i = idx - 1
-		if (global_config.difficulty_order.len() < i) {
-			printl("invalid index?")
-		} else if (global_config.difficulty_order.len() == i) {
-			// selected "nvm" option
-			return
-		}
-		local selectedDifficulty = global_config.difficulty_order[i].tolower()
-		if (currentDifficulty == selectedDifficulty) {
-			ClientPrint(player, HUD_PRINTTALK, "Already on this difficulty")
-			return
-		}
-		targetDifficulty <- selectedDifficulty
-		InititiateVote(0)
-	}
-	local freakyOrder = []
-	foreach (o in global_config.difficulty_order) freakyOrder.append(o);
-	freakyOrder.append("Cancel")
-	difficultyMenu <- CreateMenu("Difficulty", freakyOrder, function(idx)
-	{
-		george(activator, idx)
-	})
-}
 
 available_names <- []
 
@@ -175,9 +341,10 @@ function ReloadNames() {
 
 function ReloadConfig() {
 	global_config = LoadConfig()
-	ReloadNames()
+	// delay til we rename the bot in the hopes that maybe RNG is a bit more random later?
+	//ReloadNames()
 	ApplyConfig(global_config)
-	SetupDifficultyMenu()
+	difficulty_controller.ReloadOptions(global_config.difficulty_order)
 }
 
 ReloadConfig()
@@ -246,7 +413,7 @@ function GiveBotRandomSlotWeapon(player, slot, section_name)
 				weapon.AddAttribute(attr.name, attr.value, -1)
 			}
 		}
-		foreach (attr in global_config.difficulties[currentDifficulty].weapon_attributes[section_name])
+		foreach (attr in global_config.difficulties[difficulty_controller.current].weapon_attributes[section_name])
 		{
 			weapon.AddAttribute(attr.name, attr.value, -1)
 		}
@@ -295,6 +462,11 @@ function GetSoundName(cls)
 
 function RenameBot(player)
 {
+	// do not the name
+	if (global_config.names == null)
+	{
+		return
+	}
 	if (available_names.len() == 0)
 	{
 		ReloadNames()
@@ -315,7 +487,7 @@ function EquipBotItems(player)
 	foreach (attr in global_config.attributes) {
 		player.AddCustomAttribute(attr.name, attr.value, -1)
 	}
-	foreach (attr in global_config.difficulties[currentDifficulty].attributes)
+	foreach (attr in global_config.difficulties[difficulty_controller.current].attributes)
 	{
 		player.AddCustomAttribute(attr.name, attr.value, -1)
 	}
@@ -469,6 +641,11 @@ ListenToGameEvent("player_spawn", function(params)
 		}
 		EntFireByHandle(player, "CallScriptFunction", "TF2PVE_ApplyBotAttrs", 0, null, null)
 	}
+	if (params.team == TF_TEAM_BLUE)
+	{
+		//RunWithDelay(@() ApplyPlayerAttributes(player), 0.5)
+		EntFireByHandle(player, "CallScriptFunction", "TF2C_PVE_ApplyPlayerUpgrades", 0, null, null)
+	}
 
 }.bindenv(this), PVE_EVENT_LISTENER)
 
@@ -483,10 +660,7 @@ ListenToGameEvent("post_inventory_application", function(params)
 			// TODO: i love israel
 		}
 	}
-	if (player.GetTeam() == TF_TEAM_BLUE)
-	{
-		ApplyPlayerUpgrades(player)
-	}
+
 	// Israeli solution to an Israeli problem
 	// w/o this, a bot can slip through that doesn't get transformed
 	// NOTE: We ignore bots that aren't quota managed so that for testing, we can spawn friendly bots by appending "noquota" to the add command.
@@ -518,6 +692,7 @@ const OBJ_ATTACHMENT_SAPPER = 3
 
 ListenToGameEvent("player_builtobject", function(params)
 {
+	/* */
 	if (params.object == OBJ_ATTACHMENT_SAPPER) {
 		local player = GetPlayerFromUserID(params.userid)
 		if (player.GetTeam() == Constants.ETFTeam.TF_TEAM_BLUE && Convars.GetBool(C_INSTA_REMOVE_SAPPER)) {
@@ -651,7 +826,10 @@ ListenToGameEvent("teamplay_round_start", function(params)
 	if (current_timer.IsValid()) {
 		current_timer.Kill()
 	}
-	SetupDifficultyMenu()
+	foreach (controller in vote_controllers)
+	{
+		controller.SetupMenu()
+	}
 	current_timer = ScheduleRepeat(Timer_UpdateRoundTime.bindenv(this), 0.5)
 	// For CTF, remove the blue team's flag so they will only defend their own flag.
 	if (IsCTF())
@@ -724,10 +902,16 @@ Hooks.Add(Entities, "OnEntityCreated", function(entity)
 
 function ApplyPlayerUpgrades(player)
 {
-	foreach (attr in global_config.difficulties[currentDifficulty].player_attributes)
+	foreach (attr in global_config.difficulties[difficulty_controller.current].player_attributes)
 	{
+		player.RemoveCustomAttribute(attr.name)
 		player.AddCustomAttribute(attr.name, attr.value, -1)
 	}
+}
+
+::TF2C_PVE_ApplyPlayerUpgrades <- function()
+{
+	TF2C_ENGIPVE.ApplyPlayerUpgrades(self)
 }
 
 function SwapAttributesOnWeapon(weapon, old, new)
@@ -742,13 +926,10 @@ function SwapAttributesOnWeapon(weapon, old, new)
 	}
 }
 
-const YES_VOTE = "Yes"
-const NO_VOTE = "No"
-
-function SwapDifficulty()
+function SwapDifficulty(current, target)
 {
-	local curDiffInfo = global_config.difficulties[currentDifficulty]
-	local nextDiffInfo = global_config.difficulties[targetDifficulty]
+	local curDiffInfo = global_config.difficulties[current]
+	local nextDiffInfo = global_config.difficulties[target]
 	for (local i = 1; i < MAX_PLAYERS; i++) {
 		local ent = EntIndexToHScript(i)
 		if (ent != null && ent.IsPlayer())
@@ -836,8 +1017,6 @@ function SwapDifficulty()
 		Convars.SetStr(cvar, value)
 	}
 	
-
-	currentDifficulty = targetDifficulty
 	
 }
 
@@ -847,65 +1026,13 @@ function FailVote()
 	voteCooldownUntil = Time() + 30.0
 }
 
-function VoteExecute(details)
+
+function Think[this](...)
 {
-	voteStarted = false
-	local tieBreak = VoteIssues.GetLastVoteTieBreak()
-	// ???
-	if (tieBreak == 1 || tieBreak == 2) {
-		ClientPrint(null, HUD_PRINTTALK, "Tie! Vote failed.")
-		details = NO_VOTE
-	}
-
-	if (details == YES_VOTE)
+	foreach (controller in TF2C_ENGIPVE.vote_controllers)
 	{
-		ClientPrint(null, HUD_PRINTTALK, "Swapping to " + targetDifficulty)
-		SwapDifficulty()
-	} else {
-		ClientPrint(null, HUD_PRINTTALK, "Vote failed!")
-		FailVote()
+		controller.OnThink()
 	}
-
-}
-
-function TryRegisterIssues()
-{
-	if (mapIssue != null)
-	{
-		return true
-	}
-
-	mapIssue = VoteIssues.CreateIssue("DifficultyVote", {
-		Execute = VoteExecute.bindenv(this),
-		IsApprovalVote = false,
-		GetVoteOptions = function () { return [YES_VOTE, NO_VOTE] },
-		GetDisplayString = function() { return "Swap to " + targetDifficulty + "?"}.bindenv(this),
-		GetVotePassedString = function() { return "The vote has spoken!"},
-		CanCallVote = function(caller, d) { return caller == DEDICATED_SERVER_CALLER }
-	})
-	if (mapIssue == null) {
-		return false
-	}
-	mapIssue.SetHiddenFromVoteMenu(true)
-	return true
-}
-
-function Think(...)
-{
-	if (!TryRegisterIssues()) {
-		return 1.0
-	}
-
-	if (retryWhen != null && Time() >= retryAt)
-	{
-		local w = retryWhen
-		retryWhen = null
-		InititiateVote(w)
-	}
-
-	SaveOptions()
-
-	return 1.0
 }
 
 function InititiateVote(when)
@@ -927,33 +1054,9 @@ function InititiateVote(when)
 
 function Command_VoteDifficulty(player)
 {
-	if (GetRoundState() != GR_STATE_RND_RUNNING && !InMatchStartCountdown())
-		{
-			ClientPrint(player, HUD_PRINTTALK, "Can't vote for difficulty right now")
-			return
-		}
-		if (Time() < voteCooldownUntil)
-		{
-			ClientPrint(player, HUD_PRINTTALK, "Vote is on cooldown")
-			return
-		}
-
-		if (difficultyMenu == null) {
-			ClientPrint(player, HUD_PRINTTALK, "broken backend sorgy")
-			printl("FUCK!")
-			return
-		}
-		// printl(difficultyMenu)
-		ShowMenu(player, difficultyMenu)
+	difficulty_controller.AskToStartVote(player)
 }
 
-function Command_VoteBots(player)
-{
-	if (GetRoundState() != GR_STATE_RND_RUNNING && !InMatchStartCountdown())
-	{
-		ClientPrint(player, HUD_PRINTTALK, "Can't vot")
-	}
-}
 
 function OnPlayerChat(player, text, teamOnly) {
 	local parsed = ParseChatCommand(text)
@@ -983,4 +1086,4 @@ function OnPlayerChat(player, text, teamOnly) {
 	return true
 }
 
-EntIndexToHScript(0).SetContextThink("TF2C_EngiPVEThink", Think.bindenv(this), 0)
+EntIndexToHScript(0).SetContextThink("TF2C_EngiPVEThink", Think, 0)
