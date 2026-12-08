@@ -692,6 +692,31 @@ class Upgrade
     }
 }
 
+class CanteenOption
+{
+    key = ""
+    name = ""
+    max_charges = 3
+    duration_ratio = 1.0
+    cost_multiplier = 1.0
+    constructor(canteen)
+    {
+        this.key = canteen.GetName()
+        this.name = canteen.GetKeyString("Name")
+        if (this.name == "")
+            throw "need name field"
+        local max_charges = canteen.FindKey("MaxCharges")
+        if (max_charges != null)
+            this.max_charges = max_charges.GetInt()
+        local duration_ratio = canteen.FindKey("DurationRatio")
+        if (duration_ratio != null)
+            this.duration_ratio = duration_ratio.GetFloat()
+        local cost_multiplier = canteen.FindKey("CostMultiplier")
+        if (cost_multiplier != null)
+            this.cost_multiplier = cost_multiplier.GetFloat()
+    }
+}
+
 upgrades <- {
     player_upgrades = [],
     item_upgrades = [],
@@ -700,6 +725,9 @@ upgrades <- {
     canteen_infos = {},
     discounts = []
 }
+
+canteen_options <- []
+canteen_options_map <- {}
 
 function ValidateFile()
 {
@@ -753,6 +781,7 @@ function ValidateFile()
 function LoadUpgrades()
 {
     loaded_groups = {}
+    canteen_options.clear()
     upgrades.player_upgrades.clear()
     upgrades.item_upgrades.clear()
     upgrades.player_upgrade_map.clear()
@@ -866,6 +895,16 @@ function LoadUpgrades()
         }
     } else {
         printl("so no discounts?")
+    }
+    local canteen_opts_kv = file.FindKey("CanteenOptions")
+    if (canteen_opts_kv != null)
+    {
+        for (local kv = canteen_opts_kv.GetFirstSubKey(), i = 0; kv != null; kv = kv.GetNextKey(), i++)
+        {
+            local v = CanteenOption(kv)
+            canteen_options.append(v)
+            canteen_options_map[v.key] <- v
+        }
     }
     ValidateFile()
 }

@@ -33,3 +33,11 @@ For Engineer Fortress:
 * Customizable config file with bot names, attribute and weapon selection, and difficulty settings
 * Building a sentry
 * Erecting a dispenser
+
+## Thanks
+
+* Dynamilk, for hosting Bangerz.tf
+* murderousIntent, for giving me access to the Rock the Upgrades code for 3 days
+* MoonlyDays, for programming the original One Thousand Engineers sourcemod plugin
+* Uncle Dane, for making me aware of this gamemode and commissoning MoonlyDays in the first place
+

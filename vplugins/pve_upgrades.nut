@@ -60,6 +60,16 @@ const CANTEEN_CONTENTS_ATTRIBUTE = "tf2c pve canteen contents"
 
 const SPOOFVALUE = 69420
 
+const C_DEATH_BONUS = "tf2c_hupg_death_bonus"
+const C_OBJECT_BONUS = "tf2c_hupg_object_bonus"
+const C_ASSIST_RATIO = "tf2c_hupg_assist_ratio"
+const C_MEDIC_ASSIST_RATIO = "tf2c_hupg_medic_assist_ratio"
+
+Convars.RegisterConvar(C_DEATH_BONUS, "25", "Amount to reward per kill", 0)
+Convars.RegisterConvar(C_OBJECT_BONUS, "10", "Amount to reward per object destroyed", 0)
+Convars.RegisterConvar(C_ASSIST_RATIO, "0.5", "When a non-medic player is given the assist, multiply the bonus by this", 0)
+Convars.RegisterConvar(C_MEDIC_ASSIST_RATIO, "0.75", "When a medic is given the assist, multiply the bonus by this", 0)
+
 CANTEENNOISERANGE <- 1024
 
 AdminTests <- {}
@@ -124,6 +134,7 @@ if (!("ConstantNamingConvention" in ::ROOT)) {
 
 // Map[Int (weaponid), Map[String (attribute name), Float|Array[Float]]]
 local default_attributes = {}
+
 
 UpgradeFile.Upgrade.BaseLevelsFor <- function(weapon)
 {
@@ -316,6 +327,9 @@ function CreatePlayerScriptScopeAndVariables(player)
     player.ValidateScriptScope()
     player.GetScriptScope().current_effect <- "none"
     player.GetScriptScope().is_in_effect <- false
+    player.GetScriptScope().button_timeout <- 0.0
+    player.GetScriptScope().last_buttons <- 0
+    player.GetScriptScope().current_canteen <- "none"
     // tel aviv impressed
     player.GetScriptScope().ResetEffect <- ResetEffectOnPlayer
 }
@@ -334,32 +348,7 @@ function ResupplyPlayerNoRefill(player)
         player.SetHealth(cur_health)
     }
 }
-function GetPlayerCanteen(player)
-{
-    for (local item = player.FirstMoveChild(); item != null; item = item.NextMovePeer())
-    {
-        if (item.GetClassname() == "tf_powerup_bottle")
-            return item
-    }
-    return null
-}
 
-function GetCanteenCharges(canteen)
-{
-    if (canteen != null) {
-        return NetProps.GetPropInt(canteen, "m_usNumCharges")
-    }
-    return 0
-}
-
-function SetCanteenCharges(canteen, amount)
-{
-    if (canteen == null)
-        return
-    if (amount < 0) amount = 0
-    if (amount > 3) amount = 3
-    NetProps.SetPropInt(canteen, "m_usNumCharges", amount)
-}
 
 
 local function GetPlayerWeapons(player, includeWearables = false)
@@ -568,6 +557,15 @@ local function GetCanteenTypeID(name)
     return ReverseCanteenType.find(name)
 }
 
+function GetPlayerCanteen(player)
+{
+    local kind = player.GetScriptScope().current_canteen
+    if (kind == "none")
+        return null
+    else
+        return UpgradeFile.canteen_options_map[kind]
+}
+
 local function SimpleCanteenMessage(name, article = "a")
 {
     return " has used " + article + " " + EFFECTPRINTCOLOUR + name + DEFAULTPRINTCOLOUR + " Canteen"
@@ -587,6 +585,7 @@ local effects_table = {
         reset_behavior = function(_params) {},
         requirements_check = @(_p) true,
         duration = 10,
+        instant = false,
         message = "",
         player_tlk = "",
         sounds_on_use = ["weapons/weapon_crit_charged_off.wav"]
@@ -596,6 +595,7 @@ local effects_table = {
         reset_behavior = function(_params) {},
         requirements_check = @(_p) true,
         duration = 10,
+        instant = false,
         message = "",
         player_tlk = "",
         sounds_on_use = ["player/invulnerable_on.wav"]
@@ -605,6 +605,8 @@ local effects_table = {
         reset_behavior = function(_params) {},
         requirements_check = @(_p) true,
         duration = 5,
+        // If instant is true, then duration multipliers won't apply since it acts more like a timeout
+        instant = true,
         message = "",
         player_tlk = "",
         sounds_on_use = ["weapons/dispenser_generate_metal.wav"]
@@ -616,19 +618,17 @@ local effects_table = {
         reset_behavior = function(_params) {},
         requirements_check = @(_p) true,
         duration = 5,
+        instant = true,
         message = "",
         player_tlk = "",
         sounds_on_use = []
     }
 }
 
-local function GetCanteenKind(entity)
+local function GetCanteenKind(player)
 {
-    if (entity != null && entity.IsValid())
-    {
-        return ReverseCanteenType[entity.GetAttribute(CANTEEN_CONTENTS_ATTRIBUTE, 0)]
-    }
-    return "none"
+    local class_entry = Bank.GetClassEntry(player)
+    return class_entry.canteen_effect
 }
 
 local function GetCanteenName(kind)
@@ -649,7 +649,7 @@ local function GetPotionEffect(player, canteen_type)
 }
 
 
-function GiveNegativeCanteenUseFeedback(player, canteen)
+function GiveNegativeCanteenUseFeedback(player)
 {
     EmitSoundEx({
         sound_name = CANT_USE_CANTEEN_SOUND,
@@ -657,12 +657,19 @@ function GiveNegativeCanteenUseFeedback(player, canteen)
         entity = player,
         filter_type = RECIPIENT_FILTER_SINGLE_PLAYER
     })
-    SetCanteenCharges(canteen, GetCanteenCharges(canteen) + 1)
 }
+
+
 function ApplyEffectOnPlayer(player, effect)
 {
+    local c_info = GetPlayerCanteen(player)
+    if (c_info == null)
+    {
+        DebugPrint("Somehow got into apply effect with a null canteen, using defaults")
+        c_info = { max_charges = 3, duration_ratio = 1.0 }
+    }
     local effect_entry = effects_table[effect]
-    local params = { player = player, duration = effect_entry.duration}
+    local params = { player = player, duration = effect_entry.duration * c_info.duration_ratio }
 
     effect_entry.behavior(params)
 
@@ -889,7 +896,6 @@ function RevokeAllUpgradesFrom(player, refund = false)
 {
     delay_resupply = true
     local weapons = GetWeapons(player)
-    local canteen = GetPlayerCanteen(player)
     local balance = null
     if (refund)
     {
@@ -919,11 +925,6 @@ function RevokeAllUpgradesFrom(player, refund = false)
     Bank.ResetAccount(player)
 
 
-    if (canteen != null)
-    {
-        SetCanteenCharges(canteen, 0)
-        canteen.RemoveAttribute(CANTEEN_CONTENTS_ATTRIBUTE)
-    }
     if (balance != null)
     {
         local account = Bank.GetAccountForPlayer(player)
@@ -943,7 +944,7 @@ function RevokeAllPlayerUpgrades(refund = false)
 }
 
 // MENUS
-function ShowLevelsMenu(player, weapon, upgrade)
+function ShowLevelsMenu(player, weapon, upgrade, title)
 {
     local cost = upgrade.GetCost(player, weapon)
     local opts = ["Remove 1", format("Add 1 for $%d", cost), "Return", "Close"]
@@ -977,7 +978,7 @@ function ShowLevelsMenu(player, weapon, upgrade)
             } else {
                 ClientPrint(player, HUD_PRINTTALK, format("Not enough money to upgrade %s (need $%d, have $%d)", upgrade.display, cost, Bank.Balance(player)))
             }
-            ShowLevelsMenu(player, weapon, upgrade)
+            ShowLevelsMenu(player, weapon, upgrade, title)
             return
         }
         if (idx != closeBtn)
@@ -985,7 +986,7 @@ function ShowLevelsMenu(player, weapon, upgrade)
             if (weapon == null) {
                 ShowPlayerMenu(player)
             } else {
-                ShowWeaponSubMenu(player, weapon)
+                ShowWeaponSubMenu(player, weapon, title)
             }
         }
     }
@@ -1019,7 +1020,7 @@ function ShowPlayerMenu(player)
         } else 
         {
             local upgrade = upgrades[idx]
-            ShowLevelsMenu(player, null, upgrade)
+            ShowLevelsMenu(player, null, upgrade, null)
         }
         
         
@@ -1029,7 +1030,7 @@ function ShowPlayerMenu(player)
     menu.show_to(player)
 }
 
-function ShowWeaponSubMenu(player, weapon)
+function ShowWeaponSubMenu(player, weapon, title)
 {
     local opts = []
     /** @type {[null|table]} */
@@ -1045,25 +1046,7 @@ function ShowWeaponSubMenu(player, weapon)
         opts.append(format("%s (cur: %d/%d) $%d", upgrade.display, Bank.CurrentLevel(player, weapon, upgrade), cap, upgrade.GetCost(player, weapon)))
         upgrades.append(upgrade)
     }
-    local slot_name = ""
-    switch (Slots.GetSlot(weapon))
-    {
-        case TF_SLOT_PRIMARY:
-            slot_name = "Primary"
-            break
-        case TF_SLOT_SECONDARY:
-            slot_name = "Secondary"
-            break
-        case TF_SLOT_MELEE:
-            slot_name = "Melee"
-            break
-        case TF_SLOT_PDA:
-            slot_name = "PDA"
-            break
-        case TF_SLOT_PDA2:
-            slot_name = "Invis Watch"
-            break
-    }
+    local slot_name = title
     //slot_name = GetWeaponName(weapon)
     local title = format("%s Upgrades $%d", slot_name, Bank.Balance(player))
     local cb = function[this](idx)
@@ -1088,7 +1071,7 @@ function ShowWeaponSubMenu(player, weapon)
             ShowWeaponSubMenu(player, weapon)
         } */else {
             local upgrade = upgrades[idx]
-            ShowLevelsMenu(player, weapon,upgrade)
+            ShowLevelsMenu(player, weapon,upgrade, title)
         }
         
     }
@@ -1096,16 +1079,42 @@ function ShowWeaponSubMenu(player, weapon)
     menu.show_to(player)
 }
 
-
-function ShowCanteenLevelsMenu(player, canteen, effect)
+function RefundCanteenForPlayer(player)
 {
-    local display_name = GetCanteenName(effect)
-    local bank = Bank.GetOrCreateBankForPlayer(player)
     local class_entry = Bank.GetClassEntry(player)
-    local cost = UpgradeFile.upgrades.canteen_infos[effect].cost
+    local current = class_entry.canteen_effect
+    
+    local charges = class_entry.canteen_charges
+    if (current == "none" || charges == 0)
+    {
+        return
+    }
+    local current_display = GetCanteenName(current)
+    local cost = UpgradeFile.upgrades.canteen_infos[current] * charges
+    ClientPrint(player, HUD_PRINTTALK, format("Refunding charges of %s (got $%d back)", current_display, cost))
+    class_entry.used -= cost
+    class_entry.canteen_charges = 0
+    class_entry.canteen_effect = "none"
+
+}
+
+function ShowCanteenLevelsMenu(player, effect)
+{
+    
+    local display_name = GetCanteenName(effect)
+    local class_entry = Bank.GetClassEntry(player)
+    local c_info = GetPlayerCanteen(player)
+    if (c_info == null)
+    {
+        DebugPrint("Player got into canteen levels menu without a canteen?")
+        return
+    }
+    local cost = (UpgradeFile.upgrades.canteen_infos[effect].cost * c_info.cost_multiplier).tointeger()
     local opts = ["Remove 1", format("Add 1 for $%d", cost), "Return", "Close"]
+    local returnBtn = 2
     local closeBtn = 3
-    local level = GetCanteenCharges(canteen)
+    local current = GetCanteenKind(player)
+    local level = effect == current ? class_entry.canteen_charges : 0
     local cb = function[this](idx)
     {
         
@@ -1116,75 +1125,91 @@ function ShowCanteenLevelsMenu(player, canteen, effect)
                 {
                     ClientPrint(player, HUD_PRINTTALK, "Already out of charges!")
                 } else {
-                    SetCanteenCharges(canteen, level - 1)
                     class_entry.canteen_charges = level - 1
+                    class_entry.canteen_effect = "none"
                     class_entry.used -= cost
+                    Bank.ApplyCurrencyToPlayer(player)
                     ClientPrint(player, HUD_PRINTTALK, format("Removed one charge from Canteen (now have %d charge(s), balance $%d)", level - 1, Bank.Balance(player)))
                 }
                 break
             case 1:
-                local current = GetCanteenKind(canteen)
-                if (level == 3 && current == effect)
+                
+                if (level == c_info.max_charges)
                 {
                     ClientPrint(player, HUD_PRINTTALK, "Already at max charges!")
                 } else if (Bank.Balance(player) < cost)
                 {
                     ClientPrint(player, HUD_PRINTTALK, format("Not enough money to add charge. (need $%d, have $%d)", cost, Bank.Balance(player)))
                 } else {
-                    local current = GetCanteenKind(canteen)
                     if (current != "none" && current != effect)
                     {
-                        local current_display = GetCanteenName(current)
-                        local refund_per = UpgradeFile.upgrades.canteen_infos[current].cost
-                        class_entry.used -= level * refund_per
-                        ClientPrint(player, HUD_PRINTTALK, format("Refunding charges of %s (got $%d back)", current_display, refund_per * level))
+                        RefundCanteenForPlayer(player)
                         level = 0
                     }
-                    SetCanteenCharges(canteen, level + 1)
-                    canteen.RemoveAttribute(CANTEEN_CONTENTS_ATTRIBUTE)
-                    canteen.AddAttribute(CANTEEN_CONTENTS_ATTRIBUTE, GetCanteenTypeID(effect), -1)
+                    class_entry.used += cost
+                    Bank.ApplyCurrencyToPlayer(player)
+                    class_entry.canteen_effect = effect
                     class_entry.canteen_charges = level + 1
                     ClientPrint(player, HUD_PRINTTALK, format("Added one charge of %s to Canteen (now have %d charge(s), balance $%d)", display_name, level + 1, Bank.Balance(player)))
                 }
         }
-        if (idx != closeBtn)
+        if (idx == returnBtn)
         {
-            ShowCanteenMenu(player, canteen)
+            ShowCanteenMenu(player)
+        } else if (idx != closeBtn)
+        {
+            ShowCanteenLevelsMenu(player, effect)
         }
     }
-    local menu = GameMenu(format("%s bal: $%d, cur lvl: %d/3", display_name, Bank.Balance(player), level), opts, cb)
+    local menu = GameMenu(format("%s bal: $%d, cur lvl: %d/%d", display_name, Bank.Balance(player), level, c_info.max_charges), opts, cb)
     menu.show_to(player)
 }
 
-function ShowCanteenMenu(player, canteen)
+function ShowSwapCanteenMenu(player)
 {
-    local title = "Canteen Upgrades"
-    if (canteen == null)
+    local canteens = [null]
+    local opts = ["None"]
+    foreach (canteen in UpgradeFile.canteen_options)
     {
-        // could be abstracted into not having to send the entire fucking thing every time but lowk i dont gaf
-        local cb = function[this](idx)
+        opts.append(format("%s (%dC,%.0f%%T,%.0f%%$)", canteen.name, canteen.max_charges, canteen.duration_ratio * 100, canteen.cost_multiplier * 100))
+        canteens.append(canteen)
+    }
+    local cb = function[this](idx)
+    {
+        if (idx >= 0 && idx < opts.len())
         {
-            switch (idx)
+            local canteen = canteens[idx]
+            RefundCanteenForPlayer(player)
+            if (canteen == null)
             {
-                case 0:
-                    // cursed
-                    player.GenerateAndWearItem("Power Up Canteen (MvM)")
-                    // hopefully this works?
-                    ShowCanteenMenu(player, GetPlayerCanteen(player))
-                    break
-                case 1:
-                    ShowUpgradeMenu(player)
-                    break
-                default:
-                    // do nothing (let menu close)
+                // unequip
+                player.GetScriptScope().current_canteen = "none"
+                ClientPrint(player, HUD_PRINTTALK, "Unequipped Canteen")
+            } else {
+                // equip
+                player.GetScriptScope().current_canteen = canteen.key
+                ClientPrint(player, HUD_PRINTTALK, format("Equipped %s (%d max charges, %.0f%% duration, %.0f%% cost)", canteen.name, canteen.max_charges, canteen.duration_ratio * 100, canteen.cost_multiplier * 100))
             }
         }
-        local menu = GameMenu(title, ["Equip", "Return", "Close"], cb)
-        menu.show_to(player)
+        ShowUpgradeMenu(player)
+    }
+    local menu = PaginatedGameMenu("Select Canteen", opts, cb, {page_len = 4, close_name = "Return"})
+    menu.show_to(player)
+}
+
+function ShowCanteenMenu(player)
+{
+    if (player.GetScriptScope().current_canteen == "none")
+    {
+        ShowSwapCanteenMenu(player)
     } else {
+        local title = "Canteen Upgrades"
         local opts = []
         local names = []
-        local current = GetCanteenKind(canteen)
+        local class_entry = Bank.GetClassEntry(player)
+        local current = class_entry.canteen_effect
+        local cur_charges = class_entry.canteen_charges
+        local canteen = GetPlayerCanteen(player)
         foreach (name, tbl in UpgradeFile.upgrades.canteen_infos)
         {
             if (tbl.group != null)
@@ -1195,12 +1220,11 @@ function ShowCanteenMenu(player, canteen)
                     continue
                 }
             }
-            local cost = tbl.cost
+            local cost = (tbl.cost * canteen.cost_multiplier).tointeger()
             names.append(name)
             if (name == current)
             {
-                local amount = GetCanteenCharges(canteen)
-                opts.append(format("%s $%d (cur: %d)", GetCanteenName(name), cost, amount))
+                opts.append(format("%s $%d (cur: %d)", GetCanteenName(name), cost, cur_charges))
             } else {
                 opts.append(format("%s $%d", GetCanteenName(name), cost))
             }
@@ -1211,7 +1235,7 @@ function ShowCanteenMenu(player, canteen)
             {
                 ShowUpgradeMenu(player)
             } else {
-                ShowCanteenLevelsMenu(player, canteen, names[idx])
+                ShowCanteenLevelsMenu(player, names[idx])
             }
         }
         local menu = PaginatedGameMenu(title, opts, cb, { page_len = 4, close_name = "Return" })
@@ -1283,64 +1307,52 @@ function ShowUpgradeMenu(player)
     local secondary = weapons.secondary
     local melee = weapons.melee
     local pda = weapons.pda
+    local prim_name = "Primary"
     local sec_name = "Secondary"
     local melee_name = "Melee"
+    local pda_name = "PDA"
     local opts = []
-    // Scuffed ordering, but I want the buttons pressed to match the button you press to swap to that item whenever possible
-    local primary_index = 0
-    local secondary_index = 1
-    local melee_index = 2
-    local pda_index = 3
-    local player_index = 4
-    local canteen_index = 5
-    local closeBtn = 6
-    opts.append(primary != null ? "Primary" : null)
-    opts.append(secondary != null ? "Secondary" : null)
-    opts.append(melee != null ? "Melee" : null)
-    if (pda != null)
-    {
-        if (is_spy) {
-            opts.append("Invis Watch")
-        }
-        else
-        {
-            opts.append("PDA")
-        }
-    } else {
-        opts.append(null)
+    if (is_spy) {
+        pda_name = "Invis Watch"
     }
+    // Scuffed ordering, but I want the buttons pressed to match the button you press to swap to that item whenever possible
+    opts.append(primary != null ? prim_name : null)
+    opts.append(secondary != null ? sec_name : null)
+    opts.append(melee != null ? melee_name : null)
+    opts.append(pda != null ? pda_name : null)
     opts.append("Player")
     opts.append("Canteen")
+    opts.append("Swap Canteen")
     opts.append("Close")
 
     local cb = function[this](idx)
     {
-        if (idx < 0 || idx == closeBtn)
+        switch (idx)
         {
-            return
-        }
-        if (idx == player_index)
-        {
-            ShowPlayerMenu(player)
-        }
-        else if (idx == primary_index)
-        {
-            ShowWeaponSubMenu(player, primary)
-        }
-        else if (idx == secondary_index)
-        {
-            ShowWeaponSubMenu(player, secondary)
-        }
-        else if (idx == melee_index)
-        {
-            ShowWeaponSubMenu(player, melee)
-        }
-        else if (idx == pda_index)
-        {
-            ShowWeaponSubMenu(player, pda)
-        } else if (idx == canteen_index)
-        {
-            ShowCanteenMenu(player, GetPlayerCanteen(player))
+            case 0:
+                ShowWeaponSubMenu(player, primary, prim_name)
+                break
+            case 1:
+                ShowWeaponSubMenu(player, secondary, sec_name)
+                break
+            case 2:
+                ShowWeaponSubMenu(player, melee, melee_name)
+                break
+            case 3:
+                ShowWeaponSubMenu(player, pda, pda_name)
+                break
+            case 4:
+                ShowPlayerMenu(player)
+                break
+            case 5:
+                ClientPrint(player, HUD_PRINTTALK, "Press 'F' (or your use key) to use canteen charges.")
+                ShowCanteenMenu(player)
+                break
+            case 6:
+                // swap canteen
+                ShowSwapCanteenMenu(player)
+                break
+            default:
         }
     }
 
@@ -1409,6 +1421,12 @@ function Command_PayPlayer(player, args)
     if (target == null)
     {
         ClientPrint(player, HUD_PRINTTALK, format("Can't find unique player '%s'", search))
+        return
+    }
+    // balright.
+    if (target.entindex() == player.entindex())
+    {
+        ClientPrint(player, HUD_PRINTTALK, "Can't pay yourself!")
         return
     }
     try
@@ -1574,6 +1592,8 @@ function OnPlayerChat(player, text, _teamOnly) {
     {
         case "hupg":
         case "homo_upgrades":
+        // for old times sake
+        case "rtu":
             Command_HomoUpgrades(player)
             return !parsed.isSilent
         case "hbal":
@@ -1631,12 +1651,24 @@ local CloseMenuCopy = CloseMenuFor.bindenv(this)
 local function PlayerThink(player, ...)
 {
     local buttons = player.GetButtons()
-    if ((buttons & (IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_ATTACK | IN_ATTACK2 | IN_ATTACK3)) != 0)
+    local last_buttons = player.GetScriptScope().last_buttons
+    player.GetScriptScope().last_buttons = buttons
+    local buttons_changed = last_buttons ^ buttons
+    local buttons_pressed = buttons_changed & buttons
+    local buttons_released = buttons_changed & (~buttons)
+    if ((buttons & (IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_ATTACK | IN_ATTACK2 | IN_ATTACK3 | IN_USE)) != 0)
     {
         CloseMenuCopy(player, true)
     }
 
-    return 0.2
+    // worse than 9/11?
+    if ((buttons_pressed & IN_USE) != 0)
+    {
+        PVE_Upgrades.TryUsePowerup(player)
+    }
+
+    // this is so fucking stupid
+    return 0.05
 }
 
 local function BindThink(player)
@@ -1655,7 +1687,7 @@ const ASSIST_RATIO_MEDIC = 0.75
 
 local function GiveBonuses(owner, attacker, assister, bonus)
 {
-    if (attacker == null || attacker == owner)
+    if (attacker == null || (owner != null && owner.GetUserID() == attacker.GetUserID()))
     {
         return
     }
@@ -1666,9 +1698,9 @@ local function GiveBonuses(owner, attacker, assister, bonus)
         local res = 0
         if (assister.GetPlayerClass() == TF_CLASS_MEDIC)
         {
-            res = ceil(bonus * ASSIST_RATIO_MEDIC).tointeger()
+            res = ceil(bonus * Convars.GetFloat(C_MEDIC_ASSIST_RATIO)).tointeger()
         } else {
-            res = ceil(bonus * ASSIST_RATIO).tointeger()
+            res = ceil(bonus * Convars.GetFloat(C_ASSIST_RATIO)).tointeger()
         }
         Bank.DoTransaction(assister, Bank.Transaction.deposit, res)
     }
@@ -1719,7 +1751,6 @@ ListenToGameEvent("player_spawn", function[this](params)
     local player = GetPlayerFromUserID(params.userid)
     local player_entry = Bank.GetOrCreateBankForPlayer(player)
     local class_entry = player_entry.classes[player.GetPlayerClass()]
-    local canteen = GetPlayerCanteen(player)
 
     ResetAllEffectsOnPlayer(player)
 
@@ -1727,7 +1758,6 @@ ListenToGameEvent("player_spawn", function[this](params)
     EntFireByHandle(player, "CallScriptFunction", "TF2C_PVE_UPGRADES_ReapplyPlayerUpgrades", 0, null, null)
     Bank.ApplyCurrencyToPlayer(player)
 
-    SetCanteenCharges(canteen, class_entry.canteen_charges)
     if (!IsPlayerABot(player))
         player.SetContextThink(CONTEXT_MENU_THINK, BindThink(player), 0)
 }, UPGRADE_EVENT_LISTENER)
@@ -1742,7 +1772,7 @@ ListenToGameEvent("player_death", function[this](params)
     {
         return
     }
-    GiveBonuses(dead_user, attacker, assister, DEATH_BONUS)
+    GiveBonuses(dead_user, attacker, assister, Convars.GetInt(C_DEATH_BONUS))
 }, UPGRADE_EVENT_LISTENER)
 
 
@@ -1752,7 +1782,7 @@ ListenToGameEvent("object_destroyed", function[this](params)
     local attacker = GetPlayerFromUserID(params.attacker)
     local assister = GetPlayerFromUserID(params.assister)
     
-    GiveBonuses(owner, attacker, assister, OBJECT_BONUS)
+    GiveBonuses(owner, attacker, assister, Convars.GetInt(C_OBJECT_BONUS))
 }, UPGRADE_EVENT_LISTENER)
 
 
@@ -1836,7 +1866,7 @@ ListenToGameEvent("post_inventory_application", function[this](params)
         }
         if (!needs_resupply)
         {
-            
+
             // if there's currently a menu open for the player, force close it (to prevent sadness)
             ForceCloseMenuFor(player)
         }
@@ -1846,13 +1876,12 @@ ListenToGameEvent("post_inventory_application", function[this](params)
     }
 }, UPGRADE_EVENT_LISTENER)
 
-ListenToGameEvent("player_used_powerup_bottle", function[this](params)
+
+function TryUsePowerup(player)
 {
-    local player = PlayerInstanceFromIndex(params.player)
     local bank = Bank.GetOrCreateBankForPlayer(player)
     local class_entry = Bank.GetClassEntry(player)
-    local canteen = GetPlayerCanteen(player)
-    local canteen_kind = GetCanteenKind(canteen)
+    local canteen_kind = GetCanteenKind(player)
     local effect = GetPotionEffect(player, canteen_kind)
     local player_cant_use = 
         canteen_kind == "none" || 
@@ -1861,9 +1890,8 @@ ListenToGameEvent("player_used_powerup_bottle", function[this](params)
         player.InCond(TF_COND_SHIELD_CHARGE) ||
         player.GetScriptScope().is_in_effect ||
         NetProps.GetPropBool(player, "m_Shared.m_bFeignDeathReady")
-
     if (player_cant_use) {
-        GiveNegativeCanteenUseFeedback(player, canteen)
+        GiveNegativeCanteenUseFeedback(player)
         return
     }
 
@@ -1878,7 +1906,11 @@ ListenToGameEvent("player_used_powerup_bottle", function[this](params)
     class_entry.used -= cost
     bank.burnt += cost
     class_entry.canteen_charges--
-}, UPGRADE_EVENT_LISTENER)
+    if (class_entry.canteen_charges == 0)
+    {
+        class_entry.canteen_effect = "none"
+    }
+}
 
 ListenToGameEvent("teamplay_round_start", function[this](params)
 {

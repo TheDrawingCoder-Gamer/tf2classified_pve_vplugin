@@ -9,7 +9,6 @@ const MAP_FIXUP_LISTENER = "TF2C_PVE_MAP_FIXUP_LISTENER"
 
 local cur_map = null
 
-printl(GetMapName())
 if (GetMapName() in map_fixes)
 {
     cur_map = map_fixes[GetMapName()]

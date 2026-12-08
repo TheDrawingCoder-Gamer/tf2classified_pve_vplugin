@@ -38,7 +38,8 @@ function ClassBank()
         // We aren't using the upgrades controller so we track it ourselves.
         // table[integer (weapon id), table[string (upgrade "key" from file), int (upgrade level)]]
         selected_weapon_upgrades = {},
-        canteen_charges = 0
+        canteen_charges = 0,
+        canteen_effect = "none"
     }
 }
 

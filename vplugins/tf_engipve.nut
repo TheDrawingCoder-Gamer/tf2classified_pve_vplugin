@@ -692,7 +692,6 @@ const OBJ_ATTACHMENT_SAPPER = 3
 
 ListenToGameEvent("player_builtobject", function(params)
 {
-	/* */
 	if (params.object == OBJ_ATTACHMENT_SAPPER) {
 		local player = GetPlayerFromUserID(params.userid)
 		if (player.GetTeam() == Constants.ETFTeam.TF_TEAM_BLUE && Convars.GetBool(C_INSTA_REMOVE_SAPPER)) {
@@ -1076,13 +1075,13 @@ function OnPlayerChat(player, text, teamOnly) {
 
 	local cmd = words.len() ? words[0].tolower() : ""
 
-	if (cmd == "votedifficulty")
+	switch (cmd)
 	{
-		Command_VoteDifficulty(player)
+		case "votedifficulty":
+			Command_VoteDifficulty(player)
 
-		return !parsed.isSilent
+			return !parsed.isSilent
 	}
-
 	return true
 }
 
