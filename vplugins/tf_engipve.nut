@@ -281,11 +281,6 @@ const C_ALLOW_RESPAWNROOM_BUILD	=	"tf2c_engipve_allow_respawnroom_build"
 const C_INSTA_REMOVE_SAPPER =		"tf2c_engipve_bot_sapper_insta_remove"
 const C_ALLOW_MASSACRE =		"tf2c_engipve_respawn_bots_on_round_end"
 const C_CLEAR_GIBS =			"tf2c_engipve_clear_gibs"
-const C_RTU_SYSTEM_ENABLED =		"tf2c_engipve_rtu_enabled"
-const C_RTU_THRESHOLD =			"tf2c_engipve_rtu_threshold"
-const C_RTU_MULTISTAGE_RESET =		"tf2c_engipve_rtu_multistage_reset"
-const C_RTU_AUTO_ENABLE_THRESHOLD =	"tf2c_engipve_rtu_auto_enable_threshold"
-const C_RTU_COMBAT_TIMEOUT =		"tf2c_engipve_rtu_combat_timeout"
 
 // not really possible to do via vscript afaik, and besides, not allowing this prevents placing teleporters right under peoples feet as they spawn which PMO SO BAD!!!
 //tf_pve_cvar.RegisterConvar(C_ALLOW_RESPAWNROOM_BUILD, "1", "Can humans build in respawn room?", 0)

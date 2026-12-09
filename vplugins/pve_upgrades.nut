@@ -1030,7 +1030,7 @@ function ShowPlayerMenu(player)
     menu.show_to(player)
 }
 
-function ShowWeaponSubMenu(player, weapon, title)
+function ShowWeaponSubMenu(player, weapon, titleIn)
 {
     local opts = []
     /** @type {[null|table]} */
@@ -1046,7 +1046,7 @@ function ShowWeaponSubMenu(player, weapon, title)
         opts.append(format("%s (cur: %d/%d) $%d", upgrade.display, Bank.CurrentLevel(player, weapon, upgrade), cap, upgrade.GetCost(player, weapon)))
         upgrades.append(upgrade)
     }
-    local slot_name = title
+    local slot_name = titleIn
     //slot_name = GetWeaponName(weapon)
     local title = format("%s Upgrades $%d", slot_name, Bank.Balance(player))
     local cb = function[this](idx)
@@ -1071,7 +1071,7 @@ function ShowWeaponSubMenu(player, weapon, title)
             ShowWeaponSubMenu(player, weapon)
         } */else {
             local upgrade = upgrades[idx]
-            ShowLevelsMenu(player, weapon,upgrade, title)
+            ShowLevelsMenu(player, weapon,upgrade, titleIn)
         }
         
     }
