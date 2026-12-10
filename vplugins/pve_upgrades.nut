@@ -776,24 +776,11 @@ local function EngyGetMaxHealthForCurrentLevel(player, obj)
     }
     local obj_level = NetProps.GetPropInt(obj, "m_iUpgradeLevel")
     local max_health = base_max_health
-    // this is done _after_ we've applied the upgrade
-    // HACK: Because there's no CALL_ATTRIB_HOOK in vscript, I'm just enumerating all known attributes in vanilla & NOWP
-    local weapons = GetWeapons(player)
-    if (player != null && !NetProps.GetPropBool(obj, "m_bDisposableBuilding"))
+    if (player != null)
     {
-        foreach (_, weapon in weapons)
-        {
-            if (weapon != null)
-            {
-                max_health *= weapon.GetAttribute("engy building health bonus", 1.0)
-                max_health = max_health.tointeger()
-                // from NOWP - used on Rush Order
-                max_health *= weapon.GetAttribute("engy building health penalty FIX", 1.0)
-                max_health = max_health.tointeger()
-            }
-        }
+        // god is good
+        max_health = (max_health * player.CallAttributeHook("mult_engy_building_health", 1.0)).tointeger()
     }
-    
     if (!is_mini && obj_level > 1)
     {
         local mult = pow(OBJ_LEVEL_HEALTH_MULTIPLIER, obj_level - 1)

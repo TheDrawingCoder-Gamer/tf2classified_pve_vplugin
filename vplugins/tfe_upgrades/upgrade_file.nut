@@ -64,6 +64,7 @@ class IsClassGroup {
 
 group_classes["is_class"] <- IsClassGroup
 
+// NOTE: This actually refers to buckets
 local slot_map = {
     primary = 0,
     secondary = 1,
@@ -293,10 +294,10 @@ class ReferenceGroup
 
 group_classes["group"] <- ReferenceGroup
 
-// HACK: On TF2C, weapon.IsMeleeWeapon isn't real, so i'm just using weapon slot and praying
+
 local IsMeleeGroup = {
     test = function(_p, weapon) {
-        return weapon != null && (weapon instanceof CBaseCombatWeapon) && weapon.GetSlot() == 2
+        return weapon != null && (weapon instanceof CBaseCombatWeapon) && weapon.IsMeleeWeapon()
     }
 }.setdelegate(SingletonDelegate)
 
@@ -775,7 +776,7 @@ function ValidateFile()
             }
         }
     }
-    
+
 }
 
 function LoadUpgrades()

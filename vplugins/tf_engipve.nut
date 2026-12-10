@@ -93,7 +93,7 @@ class VoteController
 		// a closure is a poor mans object, i guess
 		local george = function(player, idx)
 		{
-			
+
 
 			local i = idx - 1
 			if (this.options.len() < i) {
@@ -120,7 +120,7 @@ class VoteController
 		{
 			george(activator, idx)
 		})
-		printl("cmoplet setup? " + (this.menu == null).tostring())
+		//printl("cmoplet setup? " + (this.menu == null).tostring())
 	}
 
 	function ExecuteVote(details)
@@ -148,7 +148,7 @@ class VoteController
 	{
 		if (this.vote_issue != null)
 			return
-		
+
 		this.vote_issue = VoteIssues.CreateIssue(this.vote_id, {
 			Execute = this.ExecuteVote.bindenv(this),
 			IsApprovalVote = false,
@@ -380,7 +380,7 @@ function GiveBotRandomSlotWeapon(player, slot, section_name)
 		}
 	}
 
-	
+
 	local weapon = null
 	for (local i = 0; i < MAX_WEAPONS; i++)
 	{
@@ -394,7 +394,7 @@ function GiveBotRandomSlotWeapon(player, slot, section_name)
 			break
 		}
 	}
-	
+
 	if (weapon != null) {
 		if (section != null)
 		{
@@ -518,7 +518,7 @@ function Timer_OnClientConnect(uid)
 {
 	local player = GetPlayerFromUserID(uid)
 	if (IsPlayerABot(player)) {
-		ApplyBotEffects(player)	
+		ApplyBotEffects(player)
 	}
 }
 
@@ -526,7 +526,7 @@ function Timer_UpdateRoundTime()
 {
 	if (!is_round_active)
 		return
-	
+
 	if (team_round_timer == null)
 		return
 
@@ -551,19 +551,7 @@ const MEDIUM_AMMO_RATIO = 0.5
 
 local ammopack = null
 
-function SetupAmmo()
-{
-	if (ammopack != null && ammopack.IsValid())
-	{
-		ammopack.Kill()
-	}
-	ammopack = SpawnEntityFromTable(
-		"item_ammopack_medium",
-		{
-			origin = Vector(0, 0, 0),
-		}
-	)
-}
+
 
 function MaxAmmo(player, index)
 {
@@ -579,7 +567,7 @@ const TF_AMMO_PRIMARY = 1
 const TF_AMMO_SECONDARY = 2
 const TF_AMMO_METAL = 3
 
-/** 
+/**
  * @type {function}
  * @param {CTFPlayer} player
  */
@@ -717,7 +705,7 @@ ListenToGameEvent("teamplay_setup_finished", function(params)
 	}
 	team_round_timer = Entities.FindByClassname(null, "team_round_timer")
 
-	
+
 }.bindenv(this), PVE_EVENT_LISTENER)
 
 
@@ -852,16 +840,16 @@ ListenToGameEvent("teamplay_round_start", function(params)
 				{
 					EndFakeSetupTime()
 					self.Kill()
-					
+
 				}
-				
+
 				timer.ConnectOutput("OnFinished", "Timer_Complete")
 				StartFakeSetupTime(SETUP_TIME)
 			} else {
 				printl("failed to setup timer?")
 			}
 		}
-		
+
 	}
 }.bindenv(this), PVE_EVENT_LISTENER)
 
@@ -1010,8 +998,8 @@ function SwapDifficulty(current, target)
 	{
 		Convars.SetStr(cvar, value)
 	}
-	
-	
+
+
 }
 
 function FailVote()
