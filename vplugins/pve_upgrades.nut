@@ -64,11 +64,15 @@ const C_DEATH_BONUS = "tf2c_hupg_death_bonus"
 const C_OBJECT_BONUS = "tf2c_hupg_object_bonus"
 const C_ASSIST_RATIO = "tf2c_hupg_assist_ratio"
 const C_MEDIC_ASSIST_RATIO = "tf2c_hupg_medic_assist_ratio"
+const C_AUTO_YER_ENABLED = "tf2c_hupg_auto_yer_enabled"
+const C_AUTO_YER_FULL_CLOAK = "tf2c_hupg_auto_yer_full_cloak"
 
 Convars.RegisterConvar(C_DEATH_BONUS, "25", "Amount to reward per kill", 0)
 Convars.RegisterConvar(C_OBJECT_BONUS, "10", "Amount to reward per object destroyed", 0)
 Convars.RegisterConvar(C_ASSIST_RATIO, "0.5", "When a non-medic player is given the assist, multiply the bonus by this", 0)
 Convars.RegisterConvar(C_MEDIC_ASSIST_RATIO, "0.75", "When a medic is given the assist, multiply the bonus by this", 0)
+Convars.RegisterConvar(C_AUTO_YER_ENABLED, "1", "Auto YER: Makes all spy knifes disguise on backstab", 0)
+Convars.RegisterConvar(C_AUTO_YER_FULL_CLOAK, "1", "If Auto YER is enabled, also makes disguising need (and consume) a full cloak meter", 0)
 
 CANTEENNOISERANGE <- 1024
 
@@ -429,7 +433,7 @@ local function SelectPlayersByTeam(team, opts = {})
         local player = EntIndexToHScript(i)
         if (player != null && player.IsValid() && (player instanceof CTFPlayer))
         {
-            if (nobots && IsPlayerABot(player))
+            if (no_bots && IsPlayerABot(player))
                 continue
             if (team == -1 || player.GetTeam() == team)
             {
@@ -736,10 +740,18 @@ local function GetUpgradeString(weapon, upgrade, level)
 
 const UPGRADES_KEY = "TF2C_PVE_has_upgrades"
 
+const YER_KEY = "TF2C_HUPG_AUTO_YER_is_applied"
+
 local function HasUpgrades(entity)
 {
     entity.ValidateScriptScope()
     return UPGRADES_KEY in entity.GetScriptScope()
+}
+
+local function IsYERApplied(entity)
+{
+    entity.ValidateScriptScope()
+    return YER_KEY in entity.GetScriptScope()
 }
 
 local function SetUpgrade(self, func_str, func_f, upgrade, level)
@@ -1849,6 +1861,42 @@ ListenToGameEvent("post_inventory_application", function[this](params)
             } else if (!(wid in cls_bank.selected_weapon_upgrades)) {
                 // to say that "hey you pulled this out pal"
                 cls_bank.selected_weapon_upgrades[wid] <- {}
+            }
+
+
+            if (weapon.GetClassname() == "tf_weapon_knife" && !IsYERApplied(weapon) && Convars.GetBool(C_AUTO_YER_ENABLED))
+            {
+                local also_consume_cloak = Convars.GetBool(C_AUTO_YER_FULL_CLOAK)
+                local already_consumes_cloak = weapon.CallAttributeHook("mod_disguise_consumes_cloak", 0) > 0
+                local already_replicates_stab = weapon.CallAttributeHook("set_disguise_on_backstab", 0) > 0
+                // i hate this game
+                local is_a_different_weapon = weapon.CallAttributeHook("set_weapon_mode", 0) > 0
+                local did_something = false
+                weapon.GetScriptScope()[YER_KEY] <- true
+                if (!is_a_different_weapon) {
+                    if (!already_consumes_cloak && also_consume_cloak)
+                    {
+                        weapon.AddAttribute("mod_disguise_consumes_cloak", 1, -1)
+                        did_something = true
+                    }
+                    if (!already_replicates_stab)
+                    {
+                        printl("stab maxxing")
+                        weapon.AddAttribute("disguise on backstab", 1.0, -1)
+                        weapon.AddAttribute("silent killer", 1.0, -1)
+                        // Makes the game think this is the YER because for some fucking reason disguise on backstab requires a different weapon mode
+                        // to function properly
+                        // Thanks valve
+                        weapon.AddAttribute("lunchbox adds minicrits", 1, -1)
+                        did_something = true
+                    }
+                }
+                if (did_something)
+                {
+                    ClientPrint(player, HUD_PRINTTALK, "Auto YER Enabled! Weapon now cloaks on backstab" + (also_consume_cloak ? " and requires a full cloak bar to disguise" : ""))
+                    // fuck me
+                    needs_resupply = true
+                }
             }
         }
         if (!needs_resupply)
