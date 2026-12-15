@@ -237,6 +237,12 @@ voteCompleted <- false
 retryWhen <- null
 retryAt <- 0
 
+// Volvo ceils their ints, i guess
+::CTFPlayer.CallAttributeHookInt <- function(attribute_class, value)
+{
+	return ceil(this.CallAttributeHook(attribute_class, value)).tointeger()
+}
+
 
 local seen_bots = {}
 
@@ -370,6 +376,7 @@ function GiveBotRandomSlotWeapon(player, slot, section_name)
 {
 	local section = global_config.weapons[section_name]
 	local item = null
+	// TODO: this can be weird if there is no weapon by that name available. Test?
 	if (section != null) {
 		local array = section.options
 		if (array.len() > 0) {
@@ -549,7 +556,12 @@ function CreatePlayerScriptScopeAndVariables(player) {
 
 const MEDIUM_AMMO_RATIO = 0.5
 
-local ammopack = null
+const TF_AMMO_PRIMARY = 1
+const TF_AMMO_SECONDARY = 2
+const TF_AMMO_METAL = 3
+const TF_AMMO_GRENADES1 = 4
+const TF_AMMO_GRENADES2 = 5
+const TF_AMMO_GRENADES3 = 6
 
 
 
@@ -560,39 +572,129 @@ function MaxAmmo(player, index)
 	// ??????????????????????????????????????????????????????????
 	// TODO: Find all the other things lmao
 	local clsMax = NetProps.GetPropIntArray(player, "m_PlayerClass.m_aAmmoMax", index)
+	switch (index)
+	{
+		case TF_AMMO_PRIMARY:
+			clsMax = player.CallAttributeHookInt("mult_maxammo_primary", clsMax)
+			break
+		case TF_AMMO_SECONDARY:
+			clsMax = player.CallAttributeHookInt("mult_maxammo_secondary", clsMax)
+			break
+		case TF_AMMO_METAL:
+			clsMax = player.CallAttributeHookInt("mult_maxammo_metal", clsMax)
+			break
+		case TF_AMMO_GRENADES1:
+			clsMax = player.CallAttributeHookInt("mult_maxammo_grenades1", clsMax)
+			break
+		case TF_AMMO_GRENADES3:
+			clsMax = 1
+			break
+	}
 	return clsMax
 }
 
-const TF_AMMO_PRIMARY = 1
-const TF_AMMO_SECONDARY = 2
-const TF_AMMO_METAL = 3
+local function AddToSpyCloakMeter(player, value)
+{
+	local wpn = null
+	for (local i = 0; i < MAX_WEAPONS; i++)
+	{
+		local held_weapon = NetProps.GetPropEntityArray(ent, "m_hMyWeapons", i)
+		if (held_weapon == null || !held_weapon.IsValid())
+			continue
+		if (held_weapon.GetClassname() == "tf_weapon_invis")
+		{
+			wpn = held_weapon
+			break
+		}
+	}
+	if (wpn == null)
+	{
+		return false
+	}
+	local no_item_regen = wpn.CallAttributeHook("mod_cloak_no_regen_from_items", 0).tointeger()
+	if (no_item_regen != 0)
+	{
+		return false
+	}
+
+	local no_cloaked_pickup = wpn.CallAttributeHook("NoCloakWhenCloaked", 0).tointeger()
+	if (no_cloaked_pickup != 0 && player.InCond(TF_COND_STEALTHED))
+	{
+		return false
+	}
+	else
+	{
+		value = wpn.CallAttributeHook("ReducedCloakFromAmmo", value)
+	}
+
+	local result = (value > 0 && player.GetSpyCloakMeter() < 100.0)
+
+	player.SetSpyCloakMeter(clamp(player.GetSpyCloakMeter() + value, 0.0, 100.0))
+
+	return result
+}
+
+local function AddToSpyKnife(player, value)
+{
+	local wpn = null
+	for (local i = 0; i < MAX_WEAPONS; i++)
+	{
+		local held_weapon = NetProps.GetPropEntityArray(ent, "m_hMyWeapons", i)
+		if (held_weapon == null || !held_weapon.IsValid())
+			continue
+		if (held_weapon.GetClassname() == "tf_weapon_knife")
+		{
+			wpn = held_weapon
+			break
+		}
+	}
+	if (wpn == null || NetProps.GetPropBool(wpn, "m_bKnifeExists"))
+	{
+		return false
+	}
+	local regen_duration = NetProps.GetPropFloat(wpn, "m_flKnifeRegenerateDuration")
+	local time = value * 0.005 * regen_duration
+	local melt_timestamp = NetProps.GetPropFloat(wpn, "m_flKnifeMeltTimestamp")
+	NetProps.SetPropFloat(wpn, "m_flKnifeMeltTimestamp", melt_timestamp - time)
+	return true
+}
 
 /**
  * @type {function}
  * @param {CTFPlayer} player
+ * @param {float} ratio
  */
-local function RefillAmmo(player)
+local function RefillAmmo(player, ratio)
 {
 	local succ = false
 	// wtf is going on here
-	local maxPrimary = MaxAmmo(player, TF_AMMO_PRIMARY)
-	printl(maxPrimary)
-	if (player.GiveAmmo( ceil(maxPrimary * MEDIUM_AMMO_RATIO), TF_AMMO_PRIMARY, true ) > 0)
+	local maxPrimary = TF2C_ENGIPVE.MaxAmmo(player, TF_AMMO_PRIMARY)
+	if (player.GiveAmmo( ceil(maxPrimary * ratio), TF_AMMO_PRIMARY, true ) > 0)
 	{
 		succ = true
 	}
 	local maxSecondary = MaxAmmo(player, TF_AMMO_SECONDARY)
-	if (player.GiveAmmo( ceil(maxSecondary * MEDIUM_AMMO_RATIO), TF_AMMO_SECONDARY, true) > 0)
+	if (player.GiveAmmo( ceil(maxSecondary * ratio), TF_AMMO_SECONDARY, true) > 0)
 	{
 		succ = true
 	}
-	if (player.GiveAmmo( 100, TF_AMMO_METAL, true) > 0)
+	if (player.GiveAmmo( 200 * ratio, TF_AMMO_METAL, true) > 0)
 	{
 		succ = true
 	}
-	// TODO: Dont fuck spies doggy style here :eyes:
-	// TODO: Demo charge w/ persuader
-	// TODO: freaky deaky engineer :eyes:
+	succ = succ || AddToSpyCloakMeter(player, 100.0 * ratio)
+	succ = succ || AddToSpyKnife(player, 100.0 * ratio)
+	local ammo_is_charge = player.CallAttributeHook("ammo_gives_charge", 0).tointeger()
+	if (ammo_is_charge != 0)
+	{
+		local currentCharge = NetProps.GetPropFloat(player, "m_Shared.m_flChargeMeter")
+		if (currentCharge < 100.0)
+		{
+			NetProps.SetPropFloat(player, "m_Shared.m_flChargeMeter", clamp(currentCharge + ratio * 100.0, 0, 100))
+			succ = true
+		}
+	}
+	// Engineer specifically gets grenades1 back????????????????????????????????????/
 }
 
 //ListenToGameEvent("player_connect", function(params)

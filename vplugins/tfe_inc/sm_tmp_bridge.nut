@@ -11,7 +11,7 @@ const KEY_ERROR = "error"
 local cur_event = null
 
 // ok
-sourcemod_present <- Convars.GetStr("sm_version") != "0"
+//sourcemod_present <- Convars.GetStr("sm_version") != "0"
 bridge_present <- Convars.GetInt("tf2c_tmp_bridge_present") != 0
 
 

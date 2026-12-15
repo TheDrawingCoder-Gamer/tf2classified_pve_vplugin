@@ -33,8 +33,20 @@ local function DebugPrint(message)
     }
 }
 
+/** 
+ * @type {function}
+ * @param {any} kv
+ * @returns {table|instance}
+ * @throws {string}
+ */
 local ParseGroup = function[this](kv)
 {
+    if (kv.GetString().len() > 0)
+    {
+        // reference another group
+        DebugPrint("Trying to parse an inline group...")
+        return ReferenceGroup(kv.GetString())
+    }
     local type = kv.GetKeyString("type")
     if (!(type in group_classes))
     {

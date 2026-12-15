@@ -71,7 +71,7 @@ Convars.RegisterConvar(C_DEATH_BONUS, "25", "Amount to reward per kill", 0)
 Convars.RegisterConvar(C_OBJECT_BONUS, "10", "Amount to reward per object destroyed", 0)
 Convars.RegisterConvar(C_ASSIST_RATIO, "0.5", "When a non-medic player is given the assist, multiply the bonus by this", 0)
 Convars.RegisterConvar(C_MEDIC_ASSIST_RATIO, "0.75", "When a medic is given the assist, multiply the bonus by this", 0)
-Convars.RegisterConvar(C_AUTO_YER_ENABLED, "1", "Auto YER: Makes all spy knifes disguise on backstab", 0)
+Convars.RegisterConvar(C_AUTO_YER_ENABLED, "1", "Auto YER: Makes most spy knifes disguise on backstab", 0)
 Convars.RegisterConvar(C_AUTO_YER_FULL_CLOAK, "1", "If Auto YER is enabled, also makes disguising need (and consume) a full cloak meter", 0)
 
 CANTEENNOISERANGE <- 1024
@@ -791,7 +791,7 @@ local function EngyGetMaxHealthForCurrentLevel(player, obj)
     if (player != null)
     {
         // god is good
-        max_health = (max_health * player.CallAttributeHook("mult_engy_building_health", 1.0)).tointeger()
+        max_health = player.CallAttributeHook("mult_engy_building_health", max_health).tointeger()
     }
     if (!is_mini && obj_level > 1)
     {

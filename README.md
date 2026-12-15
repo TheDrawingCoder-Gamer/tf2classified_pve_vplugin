@@ -31,8 +31,39 @@ For Upgrades:
 
 For Engineer Fortress:
 * Customizable config file with bot names, attribute and weapon selection, and difficulty settings
+* Convert CTF Maps into asymmetric maps
 * Building a sentry
 * Erecting a dispenser
+
+## Features TODO
+
+Note that many maps require special handling that isn't implemented yet!
+
+This project really made me appreciate Bangerz.TF even more because it shows how each
+map is tested to make sure it works.
+
+Most payload maps should JUST WORK.
+
+Most CTF maps with the above conversion should JUST WORK, but if they don't have
+spawn shutter doors it may end up breaking as players will be able to walk out during
+setup (with all the setup buffs, before the bots got a chance to place a foothold down).
+
+CP maps work only if they are Attack/Defense already. The balance of said maps may be questionable,
+especially if they aren't linear maps. Examples of maps that are trivial are Gravel Pit, Junction, DeGroot Keep,
+Steel
+(any map [on the wiki not listed as Linear](https://wiki.teamfortress.com/wiki/Control_Point_(game_mode)#Attack.2FDefend) is
+usually busted)
+
+Any other map will likely not be balanced at all.
+
+TODO:
+- [ ] Make symmetric capture points attack/defend
+- [ ] Doomsday
+- [ ] Make CTF somewhat difficult with higher playcounts (bot crits on cap, etc.)
+- [ ] Fix DeGroot Keep (and other pyramid style maps, like wafflehouse or junction)
+- [ ] Lock last control point of centralized-style maps
+- [ ] Figure out why non-sourcemod (listen server) is crashing
+
 
 ## Thanks
 
