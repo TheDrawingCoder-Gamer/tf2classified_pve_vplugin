@@ -76,8 +76,7 @@ Convars.RegisterConvar(C_AUTO_YER_FULL_CLOAK, "1", "If Auto YER is enabled, also
 
 CANTEENNOISERANGE <- 1024
 
-AdminTests <- {}
-IncludeScript("tfe_inc/admin_tests", AdminTests)
+IncludeScript("tfe_inc/sm_bridge")
 VoteCommon <- {}
 IncludeScript("tfe_common/vote_common", VoteCommon)
 
@@ -1524,7 +1523,7 @@ function Command_HomoUpgrades(player)
 
 function Command_EnableUpgrades(player)
 {
-    if (!CheckPerms(player, AdminTests.AdminBitFlag.generic))
+    if (!CheckPerms(player, AdminFlag.generic))
     {
         return
     }
@@ -1536,7 +1535,7 @@ function Command_EnableUpgrades(player)
 
 function Command_DisableUpgrades(player)
 {
-    if (!CheckPerms(player, AdminTests.AdminBitFlag.generic))
+    if (!CheckPerms(player, AdminFlag.generic))
     {
         return
     }
@@ -1558,10 +1557,10 @@ function Test_Enabled(player)
 
 
 
-function CheckPerms(player, flags)
+function CheckPerms(player, flag)
 {
-    local p_flags = AdminTests.GetAdminFlags(player)
-    if ((p_flags & flags) != flags)
+    local p_flags = SM_AdminHasFlag(player, flag, true)
+    if (!p_flags)
     {
         ClientPrint(player, HUD_PRINTTALK, "Need admin permissions for this command")
         return false
@@ -1603,13 +1602,13 @@ function OnPlayerChat(player, text, _teamOnly) {
             }
             return !parsed.isSilent
         case "dump_account":
-            if (CheckPerms(player, AdminTests.AdminBitFlags.generic))
+            if (CheckPerms(player, AdminFlag.generic))
             {
                 Bank.DumpAccountToConsole(player)
             }
             return !parsed.isSilent
         case "dump_all_upgrades":
-            if (CheckPerms(player, AdminTests.AdminBitFlags.generic))
+            if (CheckPerms(player, AdminFlag.generic))
             {
                 Command_DumpAllUpgrades(player)
             }
@@ -1623,19 +1622,19 @@ function OnPlayerChat(player, text, _teamOnly) {
             return !parsed.isSilent
         case "homo_add_money":
         case "hadd_money":
-            if (CheckPerms(player, AdminTests.AdminBitFlags.generic) && Test_Enabled(player))
+            if (CheckPerms(player, AdminFlag.generic) && Test_Enabled(player))
             {
                 Command_AddMoney(player, words.slice(1))
             }
             return !parsed.isSilent
         case "homo_enable":
-            if (CheckPerms(player, AdminTests.AdminBitFlag.generic))
+            if (CheckPerms(player, AdminFlag.generic))
             {
                 EnableUpgrades(player)
             }
             return !parsed.isSilent
         case "homo_disable":
-            if (CheckPerms(player, AdminTests.AdminBitFlag.generic))
+            if (CheckPerms(player, AdminFlag.generic))
             {
                 DisableUpgrades(player)
             }
